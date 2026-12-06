@@ -1,0 +1,272 @@
+/* Unified Arcadia check-in runner. Node.js >= 18, zero npm dependencies. */
+"use strict";
+const quark = require("./quark-checkin.cjs");
+const alipan = require("./scripts/alipan-checkin.cjs");
+const bilibili = require("./scripts/bilibili-checkin.cjs");
+const tieba = require("./scripts/tieba-checkin.cjs");
+const skland = require("./scripts/skland-checkin.cjs");
+const v2ex = require("./scripts/v2ex-checkin.cjs");
+
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+const PROVIDERS = [
+  {
+    id: "quark",
+    name: "夸克网盘",
+    defaultEnv: "QUARK_COOKIE",
+    overrideEnv: "QUARK_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => quark.checkin({ cookie: secret, checkOnly, fetchImpl, envName }),
+    format: quark.formatSummaryLine
+  },
+  {
+    id: "alipan",
+    name: "阿里云盘",
+    defaultEnv: "ALIPAN_REFRESH_TOKEN",
+    overrideEnv: "ALIPAN_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => alipan.checkin({ refreshToken: secret, checkOnly, fetchImpl, envName }),
+    format: alipan.formatSummaryLine
+  },
+  {
+    id: "bilibili",
+    name: "哔哩哔哩",
+    defaultEnv: "BILIBILI_COOKIE",
+    overrideEnv: "BILIBILI_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => bilibili.checkin({ cookie: secret, checkOnly, fetchImpl, envName }),
+    format: bilibili.formatSummaryLine
+  },
+  {
+    id: "tieba",
+    name: "百度贴吧",
+    defaultEnv: "TIEBA_COOKIE",
+    overrideEnv: "TIEBA_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, sleepImpl, envName }) => tieba.checkin({ cookie: secret, checkOnly, fetchImpl, sleepImpl, envName }),
+    format: tieba.formatSummaryLine
+  },
+  {
+    id: "skland",
+    name: "森空岛",
+    defaultEnv: "SKLAND_TOKEN",
+    overrideEnv: "SKLAND_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => skland.checkin({ token: secret, checkOnly, fetchImpl, envName }),
+    format: skland.formatSummaryLine
+  },
+  {
+    id: "v2ex",
+    name: "V2EX",
+    defaultEnv: "V2EX_COOKIE",
+    overrideEnv: "V2EX_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => v2ex.checkin({ cookie: secret, checkOnly, fetchImpl, envName }),
+    format: v2ex.formatSummaryLine
+  }
+];
+
+const PROVIDER_IDS = new Set(PROVIDERS.map(p => p.id));
+
+function parseList(raw, flagName) {
+  const items = raw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (!items.length) throw new Error(`参数 ${flagName} 不能为空`);
+  for (const id of items) {
+    if (!PROVIDER_IDS.has(id)) {
+      throw new Error(`未知平台 "${id}"，可选：${Array.from(PROVIDER_IDS).join(", ")}`);
+    }
+  }
+  return new Set(items);
+}
+
+function parseCliArgs(argv) {
+  let checkOnly = false;
+  let json = false;
+  let list = false;
+  let help = false;
+  let only = null;
+  let skip = new Set();
+  let delayMs = 1500;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--check") checkOnly = true;
+    else if (arg === "--json") json = true;
+    else if (arg === "--list") list = true;
+    else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg === "--only") {
+      if (i + 1 >= argv.length) throw new Error("参数 --only 缺少平台列表");
+      only = parseList(argv[++i], "--only");
+    } else if (arg.startsWith("--only=")) {
+      only = parseList(arg.slice("--only=".length), "--only");
+    } else if (arg === "--skip") {
+      if (i + 1 >= argv.length) throw new Error("参数 --skip 缺少平台列表");
+      skip = parseList(argv[++i], "--skip");
+    } else if (arg.startsWith("--skip=")) {
+      skip = parseList(arg.slice("--skip=".length), "--skip");
+    } else if (arg === "--delay-ms") {
+      if (i + 1 >= argv.length) throw new Error("参数 --delay-ms 缺少数值");
+      delayMs = Number(argv[++i]);
+    } else if (arg.startsWith("--delay-ms=")) {
+      delayMs = Number(arg.slice("--delay-ms=".length));
+    } else {
+      throw new Error("未知参数：" + arg);
+    }
+  }
+
+  if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > 30000) {
+    throw new Error("参数 --delay-ms 应为 0 至 30000 的毫秒数");
+  }
+
+  return { checkOnly, json, list, help, only, skip, delayMs };
+}
+
+function resolveEnvName(provider, env) {
+  const custom = env && typeof env[provider.overrideEnv] === "string" ? env[provider.overrideEnv].trim() : "";
+  if (custom) {
+    if (!ENV_NAME_RE.test(custom)) throw new Error(`${provider.overrideEnv} 不是合法的环境变量名`);
+    return custom;
+  }
+  return provider.defaultEnv;
+}
+
+function defaultSleep(ms) {
+  return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+async function runAll({
+  env = process.env,
+  checkOnly = false,
+  only = null,
+  skip = new Set(),
+  delayMs = 1500,
+  providers = PROVIDERS,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = defaultSleep
+} = {}) {
+  const selected = providers.filter(p => (!only || only.has(p.id)) && !skip.has(p.id));
+  const results = [];
+  let ranCount = 0;
+
+  for (const provider of selected) {
+    let envName;
+    try {
+      envName = resolveEnvName(provider, env);
+    } catch (error) {
+      results.push({ id: provider.id, name: provider.name, status: "failed", message: error.message });
+      continue;
+    }
+
+    const secret = env ? env[envName] : undefined;
+    const configured = typeof secret === "string" && secret.trim() !== "";
+    if (!configured) {
+      if (only && only.has(provider.id)) {
+        results.push({
+          id: provider.id,
+          name: provider.name,
+          envName,
+          status: "failed",
+          message: `未配置环境变量 ${envName}`
+        });
+      } else {
+        results.push({
+          id: provider.id,
+          name: provider.name,
+          envName,
+          status: "skipped",
+          message: `未配置 ${envName}，已跳过`
+        });
+      }
+      continue;
+    }
+
+    if (ranCount > 0 && delayMs > 0) await sleepImpl(delayMs);
+    ranCount++;
+
+    try {
+      const detail = await provider.run({ secret, checkOnly, fetchImpl, sleepImpl, envName });
+      results.push({
+        id: provider.id,
+        name: provider.name,
+        envName,
+        status: "ok",
+        message: provider.format(detail),
+        detail
+      });
+    } catch (error) {
+      results.push({
+        id: provider.id,
+        name: provider.name,
+        envName,
+        status: "failed",
+        message: error && error.message ? error.message : "未知错误"
+      });
+    }
+  }
+
+  const okCount = results.filter(r => r.status === "ok").length;
+  const failedCount = results.filter(r => r.status === "failed").length;
+  const skippedCount = results.filter(r => r.status === "skipped").length;
+
+  return {
+    checkOnly,
+    total: results.length,
+    okCount,
+    failedCount,
+    skippedCount,
+    results
+  };
+}
+
+function formatReport(report) {
+  const lines = [];
+  for (const item of report.results) {
+    if (item.status === "ok") lines.push(`[OK] ${item.name}：${item.message}`);
+    else if (item.status === "failed") lines.push(`[FAIL] ${item.name}：${item.message}`);
+    else lines.push(`[SKIP] ${item.name}：${item.message}`);
+  }
+  lines.push(`汇总：成功 ${report.okCount}，失败 ${report.failedCount}，跳过 ${report.skippedCount}`);
+  return lines.join("\n");
+}
+
+const USAGE = [
+  "用法：node checkin-all.cjs [--check] [--only quark,bilibili] [--skip v2ex] [--delay-ms 1500] [--json] [--list]",
+  "支持平台：" + PROVIDERS.map(p => `${p.id}(${p.defaultEnv})`).join("、")
+].join("\n");
+
+module.exports = { PROVIDERS, parseCliArgs, runAll, formatReport };
+
+if (require.main === module) {
+  let options;
+  try {
+    options = parseCliArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message + "\n" + USAGE);
+    process.exitCode = 1;
+  }
+  if (options) {
+    if (options.help) {
+      console.log(USAGE);
+    } else if (options.list) {
+      for (const p of PROVIDERS) {
+        console.log(`${p.id.padEnd(10)} ${p.name.padEnd(8)} 默认变量：${p.defaultEnv}（可由 ${p.overrideEnv} 覆盖）`);
+      }
+    } else {
+      runAll({
+        env: process.env,
+        checkOnly: options.checkOnly,
+        only: options.only,
+        skip: options.skip,
+        delayMs: options.delayMs
+      }).then(report => {
+        if (report.okCount === 0 && report.failedCount === 0) {
+          const msg = "未检测到任何已配置的签到环境变量；可用 --list 查看支持的平台与变量名";
+          if (options.json) console.error(JSON.stringify({ error: msg, ...report }));
+          else console.error(msg);
+          process.exitCode = 1;
+          return;
+        }
+        if (options.json) console.log(JSON.stringify(report));
+        else console.log(formatReport(report));
+        if (report.failedCount > 0) process.exitCode = 1;
+      }).catch(error => {
+        console.error(error.message);
+        process.exitCode = 1;
+      });
+    }
+  }
+}

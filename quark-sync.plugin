@@ -5,15 +5,16 @@
 #!loon_version = 3.5.1(983)
 
 [Argument]
-enabled = switch,false,tag=开启夸克采集
-server = input,"",tag=Arcadia 地址,desc=填写自己的 HTTPS 面板地址或以 /api/open 结尾的地址
-token = input,"",tag=Arcadia 令牌,desc=仅需 env:query 与 env:manage 权限；不要分享带参数的配置
-env_name = input,"QUARK_COOKIE",tag=环境变量名,desc=单账号槽位；更换夸克账号会更新此槽位
-notify = switch,true,tag=同步结果通知
-cooldown = input,"60",tag=尝试间隔（秒）,desc=失败后再次打开页面触发重试；范围 30 至 3600
+enabled = switch,false,type=boolean,tag=开启夸克采集
+server = input,"",type=string,tag=Arcadia 地址,desc=填写自己的 HTTPS 面板地址或以 /api/open 结尾的地址
+token = input,"",type=string,tag=Arcadia 令牌,desc=仅需 env:query 与 env:manage 权限；不要分享带参数的配置
+env_name = input,"QUARK_COOKIE",type=string,tag=环境变量名,desc=单账号槽位；更换夸克账号会更新此槽位
+notify = switch,true,type=boolean,tag=同步结果通知
+cooldown = input,60,type=number,tag=尝试间隔（秒）,desc=失败后再次打开页面触发重试；范围 30 至 3600
 
 [Script]
-request if ${url} ~= /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m)\.quark\.cn\/1\/clouddrive\/capacity\/growth\/info)\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with enable=${enabled}, tag="夸克凭据同步", timeout=15
+request if ${url} ~= /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member))\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with enable=${enabled}, tag="夸克凭据同步", timeout=15
+generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${server}, ${token}, ${env_name}, ${notify}}) with tag="夸克：测试 Arcadia 连接与状态", timeout=15
 generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with tag="夸克：清除去重记录后重新采集", timeout=15
 
 [Mitm]

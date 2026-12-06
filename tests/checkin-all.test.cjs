@@ -1,0 +1,80 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const runner = require("../checkin-all.cjs");
+
+test("checkin-all CLI parser handles --check, --only, --skip, --delay-ms, --json, --list", () => {
+  const parsed = runner.parseCliArgs(["--check", "--only", "quark,bilibili", "--skip=v2ex", "--delay-ms=0", "--json"]);
+  assert.equal(parsed.checkOnly, true);
+  assert.equal(parsed.json, true);
+  assert.equal(parsed.delayMs, 0);
+  assert.deepEqual([...parsed.only], ["quark", "bilibili"]);
+  assert.deepEqual([...parsed.skip], ["v2ex"]);
+
+  assert.throws(() => runner.parseCliArgs(["--only", "nonexistent"]), /未知平台/);
+  assert.throws(() => runner.parseCliArgs(["--delay-ms", "-1"]), /毫秒数/);
+  assert.throws(() => runner.parseCliArgs(["--bad"]), /未知参数/);
+});
+
+test("checkin-all runs only configured providers, isolates failures and skips unconfigured ones", async () => {
+  const sleeps = [];
+  const fakeProviders = [
+    {
+      id: "quark",
+      name: "夸克网盘",
+      defaultEnv: "QUARK_COOKIE",
+      overrideEnv: "QUARK_ENV_NAME",
+      run: async () => ({ state: "signed" }),
+      format: () => "夸克签到成功"
+    },
+    {
+      id: "alipan",
+      name: "阿里云盘",
+      defaultEnv: "ALIPAN_REFRESH_TOKEN",
+      overrideEnv: "ALIPAN_ENV_NAME",
+      run: async () => { throw new Error("token 过期"); },
+      format: () => ""
+    },
+    {
+      id: "v2ex",
+      name: "V2EX",
+      defaultEnv: "V2EX_COOKIE",
+      overrideEnv: "V2EX_ENV_NAME",
+      run: async () => ({ state: "signed" }),
+      format: () => "V2EX 成功"
+    }
+  ];
+
+  const report = await runner.runAll({
+    env: {
+      QUARK_COOKIE: "fake-quark",
+      ALIPAN_REFRESH_TOKEN: "fake-alipan"
+    },
+    delayMs: 500,
+    providers: fakeProviders,
+    sleepImpl: async ms => { sleeps.push(ms); }
+  });
+
+  assert.equal(report.okCount, 1);
+  assert.equal(report.failedCount, 1);
+  assert.equal(report.skippedCount, 1);
+  assert.deepEqual(sleeps, [500]);
+
+  const text = runner.formatReport(report);
+  assert.match(text, /\[OK\] 夸克网盘：夸克签到成功/);
+  assert.match(text, /\[FAIL\] 阿里云盘：token 过期/);
+  assert.match(text, /\[SKIP\] V2EX：未配置 V2EX_COOKIE/);
+  assert.ok(!text.includes("fake-quark"));
+  assert.ok(!text.includes("fake-alipan"));
+});
+
+test("checkin-all treats explicitly requested (--only) unconfigured provider as failure", async () => {
+  const report = await runner.runAll({
+    env: {},
+    only: new Set(["quark"]),
+    delayMs: 0
+  });
+  assert.equal(report.failedCount, 1);
+  assert.equal(report.okCount, 0);
+  assert.match(report.results[0].message, /未配置环境变量 QUARK_COOKIE/);
+});

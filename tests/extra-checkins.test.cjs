@@ -1,0 +1,230 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+
+const alipan = require("../scripts/alipan-checkin.cjs");
+const bilibili = require("../scripts/bilibili-checkin.cjs");
+const tieba = require("../scripts/tieba-checkin.cjs");
+const skland = require("../scripts/skland-checkin.cjs");
+const v2ex = require("../scripts/v2ex-checkin.cjs");
+
+function mockJsonFetch(queue) {
+  const calls = [];
+  return {
+    calls,
+    fetchImpl: async (url, options = {}) => {
+      calls.push({ url, ...options });
+      const item = queue.shift();
+      assert.ok(item, "unexpected extra fetch to " + url);
+      if (item.throwError) throw item.throwError;
+      const status = item.status ?? 200;
+      const hdrs = new Map(Object.entries(item.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        headers: { get: name => hdrs.get(name.toLowerCase()) ?? null },
+        json: async () => item.json,
+        text: async () => item.text ?? JSON.stringify(item.json ?? {})
+      };
+    }
+  };
+}
+
+// --- Alipan ---
+test("alipan: check-only refreshes token and verifies user without calling sign_in_list", async () => {
+  const f = mockJsonFetch([
+    { json: { access_token: "acc-1", refresh_token: "ref-token-1234567890" } },
+    { json: { user_id: "u123" } }
+  ]);
+  const res = await alipan.checkin({ refreshToken: "ref-token-1234567890", checkOnly: true, fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "checked");
+  assert.equal(res.tokenRotated, false);
+  assert.equal(f.calls.length, 2);
+  assert.ok(f.calls[1].url.includes("/v2/user/get"));
+});
+
+test("alipan: signs in, claims today's reward (or all with claimAll), detects token rotation", async () => {
+  const f = mockJsonFetch([
+    { json: { access_token: "acc-2", refresh_token: "new-ref-token-999999" } },
+    {
+      json: {
+        success: true,
+        result: {
+          signInCount: 3,
+          signInLogs: [
+            { day: 1, status: "normal", isReward: true },
+            { day: 2, status: "normal", isReward: false },
+            { day: 3, status: "normal", isReward: false }
+          ]
+        }
+      }
+    },
+    { json: { success: true, result: { name: "500MB容量", description: "永久" } } }
+  ]);
+  const res = await alipan.checkin({ refreshToken: "old-ref-token-123456", fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "signed");
+  assert.equal(res.signInCount, 3);
+  assert.deepEqual(res.claimedDays, [3]);
+  assert.equal(res.tokenRotated, true);
+  assert.match(alipan.formatSummaryLine(res), /500MB容量/);
+  assert.ok(!alipan.formatSummaryLine(res).includes("new-ref-token"));
+});
+
+test("alipan: rejects multi-account / invalid tokens before network", async () => {
+  for (const bad of [undefined, "short", "tok12345678901234\ntok2", "tok12345678901234&&tok2"]) {
+    await assert.rejects(alipan.checkin({ refreshToken: bad, fetchImpl: () => { throw new Error("no net"); } }));
+  }
+});
+
+// --- Bilibili ---
+test("bilibili: checks nav, signs both live and manga when unsigned, and formats summary", async () => {
+  const f = mockJsonFetch([
+    { json: { code: 0, data: { isLogin: true, level_info: { current_level: 6 }, money: 123, vipStatus: 1 } } },
+    { json: { code: 0, data: { status: 0, hadSignDays: 4, allDays: 30 } } },
+    { json: { code: 0, data: { hadSignDays: 5, allDays: 30 } } },
+    { json: { code: 0, data: { status: 0, day_count: 10 } } },
+    { json: { code: 0, data: {} } }
+  ]);
+  const res = await bilibili.checkin({ cookie: "SESSDATA=fake; bili_jct=csrf", fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "signed");
+  assert.equal(res.live.state, "signed");
+  assert.equal(res.manga.state, "signed");
+  assert.equal(res.manga.dayCount, 11);
+  assert.equal(f.calls.length, 5);
+  const line = bilibili.formatSummaryLine(res);
+  assert.match(line, /LV6/);
+  assert.match(line, /大会员/);
+  assert.match(line, /直播：签到成功 5\/30/);
+  assert.match(line, /漫画：签到成功 累计 11 天/);
+});
+
+test("bilibili: check-only and HTTP 412 risk control behave safely", async () => {
+  const f = mockJsonFetch([
+    { json: { code: 0, data: { isLogin: true, level_info: { current_level: 5 }, money: 50, vipStatus: 0 } } },
+    { json: { code: 0, data: { status: 1, hadSignDays: 1, allDays: 30 } } },
+    { json: { code: 0, data: { status: 1, day_count: 2 } } }
+  ]);
+  const res = await bilibili.checkin({ cookie: "SESSDATA=a; bili_jct=b", checkOnly: true, fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "checked");
+  assert.equal(f.calls.length, 3);
+
+  const f412 = mockJsonFetch([{ status: 412, json: {} }]);
+  await assert.rejects(bilibili.checkin({ cookie: "SESSDATA=a; bili_jct=b", fetchImpl: f412.fetchImpl }), /412/);
+});
+
+// --- Tieba ---
+test("tieba: signs unsigned forums with bare BDUSS or Cookie and stops cleanly on captcha", async () => {
+  const sleeps = [];
+  const f = mockJsonFetch([
+    { json: { is_login: 1, tbs: "tbs123" } },
+    {
+      json: {
+        no: 0,
+        data: {
+          like_forum: [
+            { forum_name: "已签吧", is_sign: 1 },
+            { forum_name: "前端", is_sign: 0 },
+            { forum_name: "编程", is_sign: 0 }
+          ]
+        }
+      }
+    },
+    { json: { no: 0 } },
+    { json: { no: 1101 } }
+  ]);
+  const res = await tieba.checkin({
+    cookie: "fake_bduss_1234567890",
+    delayMs: 100,
+    fetchImpl: f.fetchImpl,
+    sleepImpl: async ms => { sleeps.push(ms); }
+  });
+  assert.equal(res.state, "signed");
+  assert.equal(res.signedNow, 1);
+  assert.equal(res.alreadySigned, 2);
+  assert.deepEqual(sleeps, [100]);
+  assert.ok(f.calls[2].headers.Cookie.startsWith("BDUSS="));
+
+  const fCap = mockJsonFetch([
+    { json: { is_login: 1, tbs: "tbs123" } },
+    { json: { no: 0, data: { like_forum: [{ forum_name: "A", is_sign: 0 }] } } },
+    { json: { no: 2150040 } }
+  ]);
+  await assert.rejects(
+    tieba.checkin({ cookie: "BDUSS=fake_bduss_1234567890", delayMs: 0, fetchImpl: fCap.fetchImpl }),
+    /验证码风控/
+  );
+});
+
+// --- Skland ---
+test("skland: computes deterministic HMAC-SHA256 + MD5 signature", () => {
+  const sig = skland.signSklandRequest({
+    path: "/api/v1/game/attendance",
+    queryOrBody: '{"gameId":"1","uid":"123456"}',
+    signToken: "secret-key",
+    timestamp: 1700000000,
+    did: ""
+  });
+  const headerCA = JSON.stringify({ platform: "3", timestamp: "1700000000", dId: "", vName: "1.0.0" });
+  const expectedHmac = crypto.createHmac("sha256", "secret-key").update("/api/v1/game/attendance" + '{"gameId":"1","uid":"123456"}' + "1700000000" + headerCA).digest("hex");
+  const expectedSign = crypto.createHash("md5").update(expectedHmac).digest("hex");
+  assert.equal(sig.sign, expectedSign);
+});
+
+test("skland: exchanges token, signs arknights roles, masks UID in summary", async () => {
+  const f = mockJsonFetch([
+    { json: { status: 0, data: { code: "grant-code" } } },
+    { json: { code: 0, data: { cred: "cred-val", token: "sign-token" } } },
+    {
+      json: {
+        code: 0,
+        data: {
+          list: [
+            { appCode: "arknights", bindingList: [{ uid: "987654321", channelMasterId: "1" }] }
+          ]
+        }
+      }
+    },
+    { json: { code: 0, data: { calendar: [{ available: true, done: false }] } } },
+    { json: { code: 0, data: { awards: [{ resource: { name: "龙门币" } }] } } }
+  ]);
+  const res = await skland.checkin({
+    token: "hg-token-1234567890",
+    fetchImpl: f.fetchImpl,
+    nowSec: () => 1700000000
+  });
+  assert.equal(res.state, "signed");
+  assert.equal(res.roles[0].uid, "***4321");
+  assert.equal(res.roles[0].awardsCount, 1);
+  assert.ok(!skland.formatSummaryLine(res).includes("987654321"));
+  assert.ok(f.calls[4].headers.sign);
+  assert.equal(f.calls[4].headers.cred, "cred-val");
+});
+
+// --- V2EX ---
+test("v2ex: redeems once token, accepts safe same-origin 302, verifies signed status", async () => {
+  const f = mockJsonFetch([
+    { text: '<input onclick="location.href=\'/mission/daily/redeem?once=54321\'">' },
+    { status: 302, headers: { location: "/mission/daily" }, text: "" },
+    { text: "每日登录奖励已领取；已连续登录 12 天" }
+  ]);
+  const res = await v2ex.checkin({ cookie: "A2=fake-a2", fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "signed");
+  assert.equal(res.consecutiveDays, 12);
+  assert.equal(f.calls[1].url, "https://www.v2ex.com/mission/daily/redeem?once=54321");
+  assert.match(v2ex.formatSummaryLine(res), /已连续登录 12 天/);
+});
+
+test("v2ex: stops cleanly on Cloudflare challenge, cross-host redirect or expired session", async () => {
+  const fCf = mockJsonFetch([{ status: 403, headers: { "cf-mitigated": "challenge" }, text: "Just a moment..." }]);
+  await assert.rejects(v2ex.checkin({ cookie: "A2=fake", fetchImpl: fCf.fetchImpl }), /安全验证或拦截/);
+
+  const fEvil = mockJsonFetch([
+    { text: "/mission/daily/redeem?once=111" },
+    { status: 302, headers: { location: "https://evil.example/steal" }, text: "" }
+  ]);
+  await assert.rejects(v2ex.checkin({ cookie: "A2=fake", fetchImpl: fEvil.fetchImpl }), /非预期重定向/);
+
+  const fLogin = mockJsonFetch([{ status: 302, headers: { location: "/signin?next=/mission/daily" }, text: "" }]);
+  await assert.rejects(v2ex.checkin({ cookie: "A2=fake", fetchImpl: fLogin.fetchImpl }), /登录态已失效/);
+});
