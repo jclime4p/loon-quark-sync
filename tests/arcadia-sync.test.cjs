@@ -56,10 +56,10 @@ function fixture(options = {}) {
         return { status: 200, headers: {}, body: JSON.stringify({ status: 200, code: 0, data: { cap_sign: { sign_daily: false } } }) };
       }
       if (url === sync.PLATFORMS.thermo.validateUrl) {
-        return { status: 200, headers: {}, body: JSON.stringify({ code: 200, data: { integral: 999 } }) };
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 200, data: { id: 888, integral: 999 } }) };
       }
       if (url === sync.PLATFORMS.bilibili.validateUrl) {
-        return { status: 200, headers: {}, body: JSON.stringify({ code: 0, data: { isLogin: true } }) };
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 0, data: { isLogin: true, mid: 12345 } }) };
       }
       if (url === sync.PLATFORMS.tieba.validateUrl) {
         return { status: 200, headers: {}, body: JSON.stringify({ is_login: 1, tbs: "tbs123" }) };
@@ -69,8 +69,8 @@ function fixture(options = {}) {
       }
       if (url.includes("/env/v1/query")) {
         const name = new URL(url).searchParams.get("name");
-        const found = envs.get(name);
-        return { status: 200, headers: {}, body: JSON.stringify(good(found ? [{ category: "ordinary", data: found }] : [])) };
+        const matched = [...envs.values()].filter(row => row.type.includes(name));
+        return { status: 200, headers: {}, body: JSON.stringify(good(matched.map(row => ({ category: "ordinary", data: row })))) };
       }
       if (url.endsWith("/env/v1/create")) {
         const payload = JSON.parse(request.body).data;
@@ -119,7 +119,7 @@ test("arcadia-sync.plugin regexes match arcadia-sync.js PLATFORMS and use explic
   assert.match(plugin, /^checkin_cron = input,"15 8 \* \* \*",type=string,/m);
 });
 
-test("one-tap init syncs BARK_URL, creates single self-updating checkin cron task, updates cron without duplicating, and cleans legacy sync task", async () => {
+test("one-tap init syncs BARK_URL, creates single self-updating checkin cron task, updates cron on manual init, and cleans legacy sync task", async () => {
   const f = fixture({
     scriptName: "Arcadia：一键初始化任务并测试连接",
     crons: [{ id: 99, name: sync.LEGACY_SYNC_TASK_NAME, cron: "5 8 * * *", shell: "old" }]
@@ -133,12 +133,88 @@ test("one-tap init syncs BARK_URL, creates single self-updating checkin cron tas
   assert.ok(f.crons()[0].shell.includes("pull --ff-only || true"));
   assert.match(f.notifications[0], /Arcadia 连接正常.*Bark 推送已同步.*新建 1 个.*已清理旧拉库任务 1 个/);
 
-  // Re-run with updated checkin_cron: updates existing single task instead of duplicating.
+  // Manual init with updated checkin_cron updates existing single task.
   f.ctx.args.checkin_cron = "30 9 * * *";
   await sync.run(f.ctx);
   assert.equal(f.crons().length, 1);
   assert.equal(f.crons()[0].cron, "30 9 * * *");
   assert.match(f.notifications[1], /更新 1 个/);
+});
+
+test("background capture from Phone 2 never overwrites Phone 1's existing cron schedule", async () => {
+  const f = fixture({
+    args: { checkin_cron: "15 13 * * *", thermo_env: undefined },
+    crons: [{ id: 2, name: sync.CHECKIN_TASK_NAME, cron: "15 10 * * *", shell: 'if [ -d "/arcadia/scripts/loon-quark-sync/.git" ]; then git -C "/arcadia/scripts/loon-quark-sync" pull --ff-only || true; else git clone --depth 1 "https://github.com/jclime4p/loon-quark-sync.git" "/arcadia/scripts/loon-quark-sync"; fi && node "/arcadia/scripts/loon-quark-sync/checkin-all.cjs"', active: 1 }],
+    request: { url: "https://cmdebook.thermofisher.com.cn/weixin/app/list", headers: { Authorization: "Bearer phone2.tok" } }
+  });
+  await sync.run(f.ctx);
+  assert.equal(f.crons()[0].cron, "15 10 * * *");
+  assert.equal(f.calls.filter(c => c.url.endsWith("/cron/v1/update")).length, 0);
+});
+
+test("6 concurrent cold-start requests create only 1 deterministic THERMO_TOKEN_* variable", async () => {
+  const store = new Map();
+  const sharedEnvs = new Map();
+  let createCalls = 0;
+
+  const makeCtx = () => ({
+    args: {
+      server: BASE_ARGS.server,
+      token: BASE_ARGS.token,
+      auto_setup: false,
+      notify: true,
+      cooldown: 60,
+      thermo_enabled: true
+    },
+    request: {
+      url: "https://cmdebook.thermofisher.com.cn/weixin/app/list",
+      headers: { Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJsb2dpbl93ZWl4aW5fdXNlcl9rZXkiOiJ1c2VyLWEifQ.sig" }
+    },
+    response: null,
+    read: key => store.get(key),
+    write: (value, key) => { if (value === undefined) store.delete(key); else store.set(key, value); return true; },
+    now: () => 100000,
+    active: () => true,
+    done: () => {},
+    notify: () => {},
+    http: async (method, request) => {
+      await new Promise(r => setTimeout(r, 2));
+      if (request.url === sync.PLATFORMS.thermo.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 200, data: { integral: 100 } }) };
+      }
+      if (request.url.includes("/env/v1/query")) {
+        const name = new URL(request.url).searchParams.get("name");
+        const matched = [...sharedEnvs.values()].filter(row => row.type.includes(name));
+        return { status: 200, headers: {}, body: JSON.stringify(good(matched.map(row => ({ category: "ordinary", data: row })))) };
+      }
+      if (request.url.endsWith("/env/v1/create")) {
+        createCalls++;
+        const payload = JSON.parse(request.body).data;
+        sharedEnvs.set(payload.type, { id: createCalls, group_id: 0, ...payload });
+        return { status: 200, headers: {}, body: JSON.stringify(good({ count: 1 })) };
+      }
+      throw new Error("unexpected " + request.url);
+    }
+  });
+
+  await Promise.all(Array.from({ length: 6 }, () => sync.run(makeCtx())));
+  assert.equal(createCalls, 1);
+  assert.equal(sharedEnvs.size, 1);
+  const [createdKey] = [...sharedEnvs.keys()];
+  assert.match(createdKey, /^THERMO_TOKEN_[A-F0-9]{6}$/);
+});
+
+test("reuses existing managed THERMO_TOKEN if the exact same token already exists in Arcadia", async () => {
+  const token = "Bearer same.existing.tok";
+  const f = fixture({
+    args: { thermo_env: undefined, auto_setup: false },
+    envs: [{ id: 1, group_id: 0, type: "THERMO_TOKEN", description: "loon-thermo-sync:v1", enable: 1, value: token }],
+    request: { url: "https://cmdebook.thermofisher.com.cn/weixin/app/list", headers: { Authorization: token } }
+  });
+  await sync.run(f.ctx);
+  assert.equal(f.envs.size, 1);
+  assert.equal(f.calls.filter(c => c.url.endsWith("/env/v1/create")).length, 0);
+  assert.match(f.notifications[0], /同步到 THERMO_TOKEN$/);
 });
 
 test("one-tap init degrades gracefully when token lacks cron permissions", async () => {
@@ -172,45 +248,15 @@ test("captures and syncs all 5 platforms with single Arcadia config, seamlessly 
     assert.ok(f.envs.get(item.env).value.includes(item.contains), `expected ${item.env} synced`);
   }
 
-  // Auto-setup ran once on first capture and created the single cron task!
   assert.equal(f.crons().length, 1);
 
-  // Zero secrets persisted in $persistentStore!
   const persisted = JSON.stringify([...f.store]);
   for (const secret of ["p1", "p2", "new.thermo", "SESSDATA=s1", "bd123", "v2a2", BASE_ARGS.token]) {
     assert.ok(!persisted.includes(secret), `secret leaked in store: ${secret}`);
   }
 });
 
-test("auto-assigns distinct persistent per-phone env slots without manual env names, and respects optional device_tag", async () => {
-  const argsNoEnv = {
-    server: BASE_ARGS.server,
-    token: BASE_ARGS.token,
-    auto_setup: false,
-    notify: true,
-    cooldown: 60,
-    thermo_enabled: true
-  };
-
-  // Phone A (blank device_tag) -> auto-generates persistent 6-char suffix.
-  const storeA = new Map();
-  const fA = fixture({
-    store: storeA,
-    args: { ...argsNoEnv, quark_env: undefined, thermo_env: undefined, bilibili_env: undefined, tieba_env: undefined, v2ex_env: undefined },
-    request: { url: "https://cmdebook.thermofisher.com.cn/weixin/app/list", headers: { Authorization: "Bearer phoneA-tok" } }
-  });
-  await sync.run(fA.ctx);
-  const idA = storeA.get(sync.DEVICE_ID_KEY);
-  assert.match(idA, /^[A-F0-9]{6}$/);
-  assert.equal(fA.envs.get("THERMO_TOKEN_" + idA).value, "Bearer phoneA-tok");
-
-  // Resetting dedupe cache preserves Phone A's device ID so it keeps its slot!
-  fA.ctx.request = null;
-  fA.ctx.scriptName = "Arcadia：清除本机全部去重记录";
-  await sync.run(fA.ctx);
-  assert.equal(storeA.get(sync.DEVICE_ID_KEY), idA);
-
-  // Phone B with optional Chinese or ASCII device_tag gets its own deterministic suffix!
+test("deterministic device_tag normalization handles ASCII and Chinese labels", () => {
   assert.equal(sync.normalizeDeviceSuffix("iphone-2"), "IPHONE_2");
   assert.match(sync.normalizeDeviceSuffix("老婆手机"), /^D[A-F0-9]{6}$/);
 });
@@ -226,10 +272,10 @@ test("disabled platform performs zero network calls and reset clears all platfor
   f.ctx.request = null;
   f.ctx.scriptName = "Arcadia：清除本机全部去重记录";
   const cfg = sync.config(BASE_ARGS);
-  f.store.set(cfg.slotKey("QUARK_COOKIE"), '{"fingerprint":"x"}');
+  f.store.set(cfg.platformKey("quark"), '{"fingerprint":"x"}');
   f.store.set(cfg.baseKey + ":setup", '{"at":1}');
   await sync.run(f.ctx);
-  assert.equal(f.store.has(cfg.slotKey("QUARK_COOKIE")), false);
+  assert.equal(f.store.has(cfg.platformKey("quark")), false);
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
-  assert.match(f.notifications[0], /已清除本机（槽位 [A-F0-9]{6}）5 个平台/);
+  assert.match(f.notifications[0], /已清除本机 5 个平台/);
 });

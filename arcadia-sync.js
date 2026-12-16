@@ -3,7 +3,6 @@
   "use strict";
   var OWNER = "loon-arcadia-sync:v1";
   var ACCEPTED_OWNERS = [OWNER, "loon-quark-sync:v1", "loon-thermo-sync:v1"];
-  var DEVICE_ID_KEY = "loon-arcadia-sync:v1:device-id";
   var REPO_URL = "https://github.com/jclime4p/loon-quark-sync.git";
   var REPO_DIR = "/arcadia/scripts/loon-quark-sync";
   var CRON_TAG = "loon-arcadia-sync";
@@ -153,16 +152,56 @@
     return "D" + sha256(trimmed).slice(0, 6).toUpperCase();
   }
 
-  function resolveDeviceSuffix(args, readFn, writeFn, nowFn) {
-    var fromTag = normalizeDeviceSuffix(args && args.device_tag);
-    if (fromTag) return fromTag;
-    var stored = "";
-    try { stored = String(readFn(DEVICE_ID_KEY) || "").trim(); } catch (_) {}
-    if (/^[A-Z0-9_]{4,20}$/.test(stored)) return stored;
-    var seed = String(nowFn()) + ":" + String(Math.random()) + ":" + String(Math.random());
-    var generated = sha256(seed).slice(0, 6).toUpperCase();
-    try { writeFn(generated, DEVICE_ID_KEY); } catch (_) {}
-    return generated;
+  function decodeBase64Url(str) {
+    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var clean = String(str || "").replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, "");
+    var out = "";
+    for (var i = 0; i < clean.length; i += 4) {
+      var a = alphabet.indexOf(clean[i]);
+      var b = alphabet.indexOf(clean[i + 1]);
+      var c = i + 2 < clean.length ? alphabet.indexOf(clean[i + 2]) : -1;
+      var d = i + 3 < clean.length ? alphabet.indexOf(clean[i + 3]) : -1;
+      if (a < 0 || b < 0) break;
+      out += String.fromCharCode((a << 2) | (b >> 4));
+      if (c >= 0) out += String.fromCharCode(((b & 15) << 4) | (c >> 2));
+      if (d >= 0) out += String.fromCharCode(((c & 3) << 6) | d);
+    }
+    return out;
+  }
+
+  function extractThermoIdentity(memberReply, token) {
+    var data = memberReply && memberReply.data;
+    if (data && typeof data === "object") {
+      var keys = ["id", "memberId", "userId", "uid", "openId", "unionId", "phone", "mobile"];
+      for (var i = 0; i < keys.length; i++) {
+        var val = data[keys[i]];
+        if ((typeof val === "number" && Number.isSafeInteger(val) && val > 0) ||
+            (typeof val === "string" && val.trim() && val.length <= 128)) {
+          return "member:" + String(val).trim();
+        }
+      }
+    }
+    var rawJwt = String(token || "").replace(/^Bearer[ \t]+/i, "");
+    var parts = rawJwt.split(".");
+    if (parts.length === 3) {
+      try {
+        var payload = JSON.parse(decodeBase64Url(parts[1]));
+        var jwtKeys = ["userId", "sub", "id", "openId", "login_weixin_user_key"];
+        for (var j = 0; j < jwtKeys.length; j++) {
+          var jv = payload && payload[jwtKeys[j]];
+          if (typeof jv === "string" && jv.trim()) return "jwt:" + jv.trim();
+          if (typeof jv === "number" && Number.isFinite(jv)) return "jwt:" + String(jv);
+        }
+      } catch (_) {}
+    }
+    return "tok:" + token;
+  }
+
+  function deterministicSlotEnv(platform, cfg, accountIdentity) {
+    if (cfg.explicitEnvs[platform.id]) return cfg.explicitEnvs[platform.id];
+    if (cfg.deviceSuffix) return platform.defaultEnv + "_" + cfg.deviceSuffix;
+    var suffix = sha256(platform.id + ":" + String(accountIdentity)).slice(0, 6).toUpperCase();
+    return platform.defaultEnv + "_" + suffix;
   }
 
   function parseCookieMap(raw, requiredKeys) {
@@ -252,7 +291,7 @@
     return name;
   }
 
-  function config(args, deviceSuffix) {
+  function config(args) {
     if (!args || typeof args !== "object") fail("请从插件运行，并填写参数");
     var server = validateHttpsUrl(args.server, "Arcadia 地址");
     var base = /\/api\/open$/.test(server) ? server : server + "/api/open";
@@ -271,14 +310,15 @@
       barkUrl = validateHttpsUrl(args.bark_url, "Bark 推送地址");
     }
 
-    var suffix = deviceSuffix || normalizeDeviceSuffix(args.device_tag) || "";
-    var envNames = {};
+    var suffix = normalizeDeviceSuffix(args.device_tag);
+    var explicitEnvs = {};
     var enabledMap = {};
     Object.keys(PLATFORMS).forEach(function (id) {
       var p = PLATFORMS[id];
       var explicit = args[p.envArg];
-      var autoDefault = suffix ? (p.defaultEnv + "_" + suffix) : p.defaultEnv;
-      envNames[id] = validateEnvName(explicit, autoDefault);
+      if (explicit !== undefined && explicit !== null && String(explicit).trim() !== "") {
+        explicitEnvs[id] = validateEnvName(explicit, p.defaultEnv);
+      }
       enabledMap[id] = parseBool(args[p.enabledArg], false);
     });
 
@@ -291,10 +331,10 @@
       checkinCron: checkinCron,
       barkUrl: barkUrl,
       deviceSuffix: suffix,
-      envNames: envNames,
+      explicitEnvs: explicitEnvs,
       enabledMap: enabledMap,
       baseKey: "loon-arcadia-sync:v1:" + baseHash,
-      slotKey: function (envName) { return "loon-arcadia-sync:v1:" + sha256(base + "\n" + envName + "\n" + token); }
+      platformKey: function (platformId) { return "loon-arcadia-sync:v1:" + baseHash + ":" + platformId; }
     };
   }
 
@@ -323,17 +363,22 @@
     return (counts.__pus > 1) || (counts.__puus > 1) || (counts.SESSDATA > 1) || (counts.BDUSS > 1) || (counts.A2 > 1);
   }
 
-  function selectEnv(result, name, platformId) {
+  function collectRows(result) {
     if (!Array.isArray(result)) fail("Arcadia 查询响应结构不兼容");
-    var matches = [];
+    var all = [];
     result.forEach(function (group) {
       if (!group || !group.data || typeof group.data !== "object") fail("Arcadia 查询响应结构不兼容");
       var rows = Array.isArray(group.data) ? group.data : [group.data];
       rows.forEach(function (row) {
         if (!row || typeof row.type !== "string") fail("Arcadia 查询响应结构不兼容");
-        if (row.type === name) matches.push({ category: group.category, row: row });
+        all.push({ category: group.category, row: row });
       });
     });
+    return all;
+  }
+
+  function selectEnv(result, name, platformId) {
+    var matches = collectRows(result).filter(function (entry) { return entry.row.type === name; });
     if (!matches.length) return null;
     if (matches.length !== 1 || matches[0].category !== "ordinary") fail("目标变量 " + name + " 为复合变量或存在同名项，请使用单账号普通变量");
     var row = matches[0].row;
@@ -342,6 +387,20 @@
     if (row.enable !== 1) fail("变量 " + name + " 已禁用，请在面板中确认是否启用");
     if (looksMultiAccount(row.value, platformId)) fail("变量 " + name + " 包含多个账号，停止覆盖");
     return row;
+  }
+
+  function findSameValueRow(result, baseEnvName, value) {
+    var prefix = baseEnvName + "_";
+    var entries = collectRows(result);
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var row = entry.row;
+      if (entry.category !== "ordinary" || row.group_id !== 0 || row.enable !== 1) continue;
+      if (ACCEPTED_OWNERS.indexOf(row.description) === -1) continue;
+      if (row.type !== baseEnvName && row.type.indexOf(prefix) !== 0) continue;
+      if (row.value === value) return row;
+    }
+    return null;
   }
 
   function extractCronList(result) {
@@ -450,13 +509,28 @@
       return { data: data, headers: res.headers, status: res.status };
     }
 
-    async function upsertArcadiaEnv(envName, value, platformId, aliveCheck) {
+    async function upsertArcadiaEnv(envName, baseEnvName, value, platformId, aliveCheck) {
       var headers = { "api-token": cfg.token, "Content-Type": "application/json", Accept: "application/json" };
-      async function query() {
-        var res = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=" + encodeURIComponent(envName), headers, undefined, aliveCheck);
-        return selectEnv(unwrap(res.data), envName, platformId);
+      async function queryByName(qName) {
+        var res = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=" + encodeURIComponent(qName), headers, undefined, aliveCheck);
+        return unwrap(res.data);
       }
-      var existing = await query();
+
+      // Query by base prefix first to detect both exact match AND any existing managed variable already holding this value.
+      var queryKey = baseEnvName || envName;
+      var initialResult = await queryByName(queryKey);
+      if (baseEnvName) {
+        var alreadyHolding = findSameValueRow(initialResult, baseEnvName, value);
+        if (alreadyHolding) {
+          return { status: "unchanged", envName: alreadyHolding.type };
+        }
+      }
+
+      var existing = selectEnv(initialResult, envName, platformId);
+      if (!existing && queryKey !== envName) {
+        existing = selectEnv(await queryByName(envName), envName, platformId);
+      }
+
       if (!existing || existing.value !== value) {
         var data = existing
           ? { id: existing.id, type: envName, value: value }
@@ -470,14 +544,14 @@
           aliveCheck
         );
         unwrap(writeRes.data);
-        var saved = await query();
+        var saved = selectEnv(await queryByName(envName), envName, platformId);
         if (!saved || saved.value !== value) fail("写入 " + envName + " 后核对不一致，请稍后重试");
-        return existing ? "updated" : "created";
+        return { status: existing ? "updated" : "created", envName: envName };
       }
-      return "unchanged";
+      return { status: "unchanged", envName: envName };
     }
 
-    async function ensureCronTasks(aliveCheck) {
+    async function ensureCronTasks(aliveCheck, forceUpdateCron) {
       var headers = { "api-token": cfg.token, "Content-Type": "application/json", Accept: "application/json" };
       var pageRes = await requestRaw("Arcadia", "get", cfg.base + "/cron/v1/page?page=1&size=100", headers, undefined, aliveCheck, true);
       if (pageRes.status === 401 || pageRes.status === 403) {
@@ -514,25 +588,28 @@
         try { createBody = JSON.parse(createRes.body); } catch (_) { return { ok: false, reason: "创建任务返回非 JSON" }; }
         unwrap(createBody, false);
         created++;
-      } else if (found.cron !== spec.cron || found.shell !== spec.shell) {
-        var updateRes = await requestRaw(
-          "Arcadia",
-          "post",
-          cfg.base + "/cron/v1/update",
-          headers,
-          JSON.stringify({ id: found.id, name: spec.name, cron: spec.cron, shell: spec.shell, active: found.active === 0 ? 0 : 1, tags: found.tags || CRON_TAG }),
-          aliveCheck,
-          true
-        );
-        var updateBody;
-        try { updateBody = JSON.parse(updateRes.body); } catch (_) { return { ok: false, reason: "更新任务返回非 JSON" }; }
-        unwrap(updateBody, false);
-        updated++;
       } else {
-        ready++;
+        // Background capture must NEVER clobber another phone's chosen cron schedule!
+        var targetCron = forceUpdateCron ? spec.cron : found.cron;
+        if (found.cron !== targetCron || found.shell !== spec.shell) {
+          var updateRes = await requestRaw(
+            "Arcadia",
+            "post",
+            cfg.base + "/cron/v1/update",
+            headers,
+            JSON.stringify({ id: found.id, name: spec.name, cron: targetCron, shell: spec.shell, active: found.active === 0 ? 0 : 1, tags: found.tags || CRON_TAG }),
+            aliveCheck,
+            true
+          );
+          var updateBody;
+          try { updateBody = JSON.parse(updateRes.body); } catch (_) { return { ok: false, reason: "更新任务返回非 JSON" }; }
+          unwrap(updateBody, false);
+          updated++;
+        } else {
+          ready++;
+        }
       }
 
-      // Clean up legacy separate repo-sync task if it was created by an earlier version.
       var legacyTasks = existingTasks.filter(function (t) { return t && t.name === LEGACY_SYNC_TASK_NAME && t.id !== undefined; });
       for (var j = 0; j < legacyTasks.length; j++) {
         try {
@@ -560,37 +637,39 @@
         if (!parseBool(args[matchedPlatform.enabledArg], false)) return;
       }
 
-      var deviceSuffix = resolveDeviceSuffix(args, ctx.read, ctx.write, ctx.now);
-      cfg = config(args, deviceSuffix);
+      cfg = config(args);
 
       if (!isHttpEvent) {
         var action = detectGenericAction(args, ctx.scriptName);
         if (action === "reset") {
           var cleared = 0;
           Object.keys(PLATFORMS).forEach(function (id) {
-            var sKey = cfg.slotKey(cfg.envNames[id]);
-            if (read(sKey + ":lock").until > ctx.now()) fail("正在同步中，请稍后再清除记录");
-            ctx.write(undefined, sKey);
-            ctx.write(undefined, sKey + ":notice");
+            var pKey = cfg.platformKey(id);
+            if (read(pKey + ":lock").until > ctx.now()) fail("正在同步中，请稍后再清除记录");
+            ctx.write(undefined, pKey);
             cleared++;
           });
           ctx.write(undefined, cfg.baseKey + ":setup");
-          tell("已清除本机（槽位 " + cfg.deviceSuffix + "）" + cleared + " 个平台的去重缓存；重新打开对应页面/小程序即可立即同步");
+          ctx.write(undefined, cfg.baseKey + ":notice");
+          tell("已清除本机 " + cleared + " 个平台的去重缓存；重新打开对应页面/小程序即可立即同步");
           return;
         }
 
-        // One-tap init & connectivity test
+        // One-tap init & connectivity test (explicitly syncs cron schedule when requested).
         var envCheckHeaders = { "api-token": cfg.token, Accept: "application/json" };
-        var checkRes = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=" + encodeURIComponent(cfg.envNames.quark), envCheckHeaders);
+        var checkRes = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=QUARK_COOKIE", envCheckHeaders);
         unwrap(checkRes.data);
 
-        var summaryParts = ["Arcadia 连接正常", "本机自动槽位：" + cfg.deviceSuffix];
+        var summaryParts = ["Arcadia 连接正常"];
+        if (cfg.deviceSuffix) summaryParts.push("设备后缀：" + cfg.deviceSuffix);
+        else summaryParts.push("槽位模式：按账号自动区分");
+
         if (cfg.barkUrl) {
-          var barkState = await upsertArcadiaEnv("BARK_URL", cfg.barkUrl, "bark");
-          summaryParts.push("Bark 推送" + (barkState === "unchanged" ? "已就绪" : "已同步"));
+          var barkState = await upsertArcadiaEnv("BARK_URL", null, cfg.barkUrl, "bark");
+          summaryParts.push("Bark 推送" + (barkState.status === "unchanged" ? "已就绪" : "已同步"));
         }
         if (cfg.autoSetup) {
-          var cronStatus = await ensureCronTasks();
+          var cronStatus = await ensureCronTasks(null, true);
           if (cronStatus.ok) {
             var ops = [];
             if (cronStatus.created) ops.push("新建 " + cronStatus.created + " 个");
@@ -609,20 +688,19 @@
       }
 
       var platform = detectPlatform(ctx.request.url || "", isResponseEvent);
-      var envName = cfg.envNames[platform.id];
-      var slotKey = cfg.slotKey(envName);
-      lock = slotKey + ":lock";
+      var pKey = cfg.platformKey(platform.id);
+      lock = pKey + ":lock";
 
       var rawValue = "";
       var fingerprint = "";
-      var extraMeta = { cookieMap: null, confirmedIntegral: null };
+      var extraMeta = { cookieMap: null, thermoReply: null };
 
       if (platform.id === "thermo") {
         if (isResponseEvent) {
           var thermoResp;
           try { thermoResp = JSON.parse(ctx.response.body); } catch (_) { return; }
           if (!validThermoMember(ctx.response.status, thermoResp)) return;
-          extraMeta.confirmedIntegral = thermoResp.data.integral;
+          extraMeta.thermoReply = thermoResp;
         }
         rawValue = bearer(header(ctx.request.headers, "authorization"));
         if (!rawValue) return;
@@ -641,19 +719,20 @@
       }
 
       var now = ctx.now();
-      var state = read(slotKey);
+      var state = read(pKey);
       if (state.fingerprint === fingerprint && now - state.syncedAt < DEDUPE_TTL_MS) return;
       if (state.attemptAt && now - state.attemptAt < cfg.cooldown) return;
       if (read(lock).until > now) return;
 
       lease = String(now) + ":" + Math.random().toString(36).slice(2);
       write(lock, { owner: lease, until: now + 15000 });
-      write(slotKey, Object.assign({}, state, { attemptAt: now }));
+      write(pKey, Object.assign({}, state, { attemptAt: now }));
 
       function alive() {
         if (!ctx.active() || read(lock).owner !== lease) fail("同步已超时或被另一请求接管");
       }
 
+      var accountIdentity = "";
       if (platform.id === "quark") {
         var qRes = await requestJson("夸克", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_MOBILE
@@ -666,15 +745,17 @@
           rawValue = formatCookie(extraMeta.cookieMap);
           fingerprint = sha256("__pus=" + extraMeta.cookieMap.__pus + "\n__puus=" + extraMeta.cookieMap.__puus);
         }
+        accountIdentity = (g.data.uid || g.data.user_id) ? String(g.data.uid || g.data.user_id) : extraMeta.cookieMap.__pus;
       } else if (platform.id === "thermo") {
-        if (extraMeta.confirmedIntegral === null) {
+        if (!extraMeta.thermoReply) {
           var tRes = await requestJson("赛默飞", "get", platform.validateUrl, {
             Authorization: rawValue, "App-Version": "2.0.53", "Api-Version": "1.0.0", "Call-Source": "wx-mini-program",
             Accept: "application/json", Referer: "https://servicewechat.com/wxb4c9df0572de2f09/57/page-frame.html", "User-Agent": UA_WX
           }, undefined, alive);
           if (!validThermoMember(tRes.status, tRes.data)) fail("赛默飞登录态验证失败，请重新登录小程序");
-          extraMeta.confirmedIntegral = tRes.data.data.integral;
+          extraMeta.thermoReply = tRes.data;
         }
+        accountIdentity = extractThermoIdentity(extraMeta.thermoReply, rawValue);
       } else if (platform.id === "bilibili") {
         var bRes = await requestJson("B站", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "application/json", Referer: "https://www.bilibili.com/", "User-Agent": UA_MOBILE
@@ -682,6 +763,7 @@
         if (!bRes.data || bRes.data.code !== 0 || !bRes.data.data || bRes.data.data.isLogin !== true) {
           fail("B 站登录态验证失败，请重新登录网页版");
         }
+        accountIdentity = bRes.data.data.mid ? "mid:" + String(bRes.data.data.mid) : (extraMeta.cookieMap.DedeUserID || extraMeta.cookieMap.SESSDATA);
       } else if (platform.id === "tieba") {
         var tbRes = await requestJson("贴吧", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "application/json", Referer: "https://tieba.baidu.com/", "User-Agent": UA_MOBILE
@@ -689,6 +771,7 @@
         if (!tbRes.data || tbRes.data.is_login !== 1 || !tbRes.data.tbs) {
           fail("贴吧登录态验证失败，请重新登录");
         }
+        accountIdentity = extraMeta.cookieMap.BDUSS;
       } else if (platform.id === "v2ex") {
         var vRes = await requestRaw("V2EX", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "text/html", Referer: "https://www.v2ex.com/", "User-Agent": UA_MOBILE
@@ -696,17 +779,19 @@
         if (vRes.status !== 200 || !/每日登录奖励已领取|mission\/daily\/redeem\?once=/.test(vRes.body || "")) {
           fail("V2EX 登录态验证失败或触发安全验证");
         }
+        accountIdentity = extraMeta.cookieMap.A2;
       }
 
-      await upsertArcadiaEnv(envName, rawValue, platform.id, alive);
+      var targetEnvName = deterministicSlotEnv(platform, cfg, accountIdentity);
+      var upsertRes = await upsertArcadiaEnv(targetEnvName, platform.defaultEnv, rawValue, platform.id, alive);
 
       var autoNote = "";
       var setupCache = read(cfg.baseKey + ":setup");
-      var needAutoSetup = cfg.autoSetup && (!setupCache.at || now - setupCache.at >= SETUP_TTL_MS || setupCache.cron !== cfg.checkinCron);
+      var needAutoSetup = cfg.autoSetup && (!setupCache.at || now - setupCache.at >= SETUP_TTL_MS);
       if (needAutoSetup && (TOTAL_BUDGET_MS - (ctx.now() - startedAt) > 3500)) {
         try {
-          if (cfg.barkUrl) await upsertArcadiaEnv("BARK_URL", cfg.barkUrl, "bark", alive);
-          var ensured = await ensureCronTasks(alive);
+          if (cfg.barkUrl) await upsertArcadiaEnv("BARK_URL", null, cfg.barkUrl, "bark", alive);
+          var ensured = await ensureCronTasks(alive, false);
           if (ensured.ok && (ensured.created > 0 || ensured.updated > 0)) {
             autoNote = "；已自动配置 Arcadia 定时任务";
           } else if (!ensured.ok) {
@@ -716,8 +801,10 @@
       }
 
       alive();
-      write(slotKey, { fingerprint: fingerprint, syncedAt: ctx.now(), attemptAt: now });
-      tell(platform.label + "凭据已验证并同步到 " + envName + autoNote);
+      write(pKey, { fingerprint: fingerprint, syncedAt: ctx.now(), attemptAt: now });
+      if (upsertRes.status !== "unchanged" || !state.syncedAt) {
+        tell(platform.label + "凭据已验证并同步到 " + upsertRes.envName + autoNote);
+      }
     } catch (error) {
       if (ctx.active()) {
         var message = error && error.publicMessage ? error.publicMessage : "同步失败，请检查网络、配置和本地存储";
@@ -746,10 +833,11 @@
       validCronExpr: validCronExpr,
       detectPlatform: detectPlatform,
       selectEnv: selectEnv,
+      findSameValueRow: findSameValueRow,
+      extractThermoIdentity: extractThermoIdentity,
+      deterministicSlotEnv: deterministicSlotEnv,
       extractCronList: extractCronList,
       normalizeDeviceSuffix: normalizeDeviceSuffix,
-      resolveDeviceSuffix: resolveDeviceSuffix,
-      DEVICE_ID_KEY: DEVICE_ID_KEY,
       PLATFORMS: PLATFORMS,
       OWNER: OWNER,
       LEGACY_SYNC_TASK_NAME: LEGACY_SYNC_TASK_NAME,
