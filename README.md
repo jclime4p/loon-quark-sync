@@ -18,13 +18,13 @@
    - 自动验证 Arcadia 连通性并同步 `BARK_URL`
    - 自动在 Arcadia 维护 **1 条定时任务**（无需手动 `git clone`/`git pull`，也无需手动加 cron）：
      - `多平台每日自动签到（loon-quark-sync）`（默认每天 08:15，可在 Loon 参数里改 Cron；每次执行前自动 `git clone` 或 `git pull --ff-only`，拉取失败仍继续执行本地脚本，随后运行 `checkin-all.cjs`）
-5. 按需打开想要采集的平台开关（夸克 / 赛默飞 / B 站 / 贴吧 / V2EX），在手机上打开对应网页或小程序一次即可。**无需手动填写任何环境变量名**——每台手机会自动生成并持久化一个唯一槽位后缀（如 `THERMO_TOKEN_A3F91C`、`QUARK_COOKIE_A3F91C`），多台手机天然隔离不冲突；服务端 `checkin-all.cjs` 会自动扫描所有平台的前缀多账号槽位并去重执行（如需在面板方便认设备，也可填写可选的「设备标识」）。
+5. 按需打开想要采集的平台开关（11 个平台均支持独立开关，不用可保持关闭），按下方「[各平台 Cookie / Token 获取指南](#3-各平台-cookie--token-获取指南全-11-平台)」打开对应网页或小程序一次即可。**无需手动填写任何环境变量名**——每台手机会自动生成并持久化一个唯一槽位后缀（如 `THERMO_TOKEN_A3F91C`、`QUARK_COOKIE_A3F91C`），多台手机天然隔离不冲突；服务端 `checkin-all.cjs` 会自动扫描所有平台的前缀多账号槽位并去重执行（如需在面板方便认设备，也可填写可选的「设备标识」）。
 
 ## 包含文件
 
 | 文件 | 放在哪里 | 用途 |
 | --- | --- | --- |
-| `arcadia-sync.plugin` | Loon（**推荐主插件**） | 一体化配置：只填一次地址和令牌，管理 5 大平台采集与自动建定时任务 |
+| `arcadia-sync.plugin` | Loon（**推荐主插件**） | 一体化配置：只填一次地址和令牌，管理 11 大平台采集与自动建定时任务 |
 | `arcadia-sync.js` | Loon 本地脚本或静态托管 | 一体化凭据验证同步、Bark 同步与 Arcadia 定时任务自动托管 |
 | `quark-sync.plugin` / `quark-sync.js` | Loon（单平台兼容版） | 夸克独立采集同步插件 |
 | `thermo-sync.plugin` / `thermo-sync.js` | Loon（单平台兼容版） | 赛默飞独立采集同步插件 |
@@ -95,22 +95,141 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 
 把生成的 `dist/quark-sync.plugin`、`dist/quark-sync.js` 放到该目录，再在 Loon 导入插件的 HTTPS 链接。生成工具会校验脚本引用替换结果且只写本地文件，不发布、不创建 GitHub 仓库。此方法也适用于迁移到自己的其他静态托管地址。
 
-## 3. 在手机获取夸克凭据
+## 3. 各平台 Cookie / Token 获取指南（全 11 平台）
 
-1. 开启采集后，在手机浏览器访问 <https://pan.quark.cn>，登录自己的账号。若移动网页只提示打开 App，可尝试「请求桌面网站」。
-2. 进入网盘并刷新，触发账号信息或会员接口；或者在夸克 App 打开网盘容量/签到页面。
-3. 命中下列接口，且请求包含网页版 `__pus`、`__puus` 时才处理：
-   - `pan.quark.cn/account/info`
-   - `drive-pc.quark.cn/1/clouddrive/capacity/growth/info`
-   - `drive-m.quark.cn/1/clouddrive/capacity/growth/info`
-   - `drive-pc.quark.cn/1/clouddrive/member`
-   - `drive-m.quark.cn/1/clouddrive/member`
-4. 脚本会先调用夸克容量查询接口验证凭据（若服务端通过 `Set-Cookie` 轮换会话字段会同步应用），再查询/写入 Arcadia，写入后重新查询核对。
-5. 收到「Cookie 已验证并同步」通知后，在面板查看 `QUARK_COOKIE` 是否更新。
+所有平台都提供 **Loon 自动抓取（推荐，免复制）** 和 **电脑浏览器手动获取** 两种方式。
 
-App 可能使用不同认证字段、证书绑定或不同接口，此版不承诺“打开 App 就一定抓到”。没有匹配请求就不会弹通知；不要把未抓到误判成上传失败。可先用网页版联调。
+### 通用前提（使用 Loon 自动抓取前检查）
+1. 在 iOS 已安装并信任 Loon 的 MITM 根证书（设置 → 通用 → 关于本机 → 证书信任设置），并在 Loon 中开启 **MITM** 与 **脚本** 开关。
+2. 在 `arcadia-sync.plugin` 参数里填好 **Arcadia 地址**、**Arcadia 令牌**，并打开你要抓取的那个平台开关。
+3. **关于 App 与网页版**：大多数 App 会使用私有协议或证书固定（SSL Pinning），**优先用手机 Safari 打开网页版**（如果页面一直跳 App，点地址栏「大小 / 菜单 → 请求桌面网站」）；微信小程序类（赛默飞、顺丰）直接在微信里打开对应小程序即可。
+4. **凭据失效后怎么更新**：不需要在 Arcadia 删旧变量，直接在原来那台手机上重新登录对应网页或小程序触发一次，Loon 会自动**原地覆盖**原槽位变量（若需 24 小时内强制重传，先点一次「Arcadia：清除本机全部去重记录」）。
 
-仅上传上述接口请求所带的 Cookie，不读取请求体、文件内容或其他站点凭据。当前保留该接口 Cookie 的全部字段以兼容服务端认证，并兼容浏览器按 RFC 6265 发送的同名非鉴权 Cookie；Cookie 本身具有登录权限。
+---
+
+### 3.1 夸克网盘（`QUARK_COOKIE`）
+- **核心字段**：完整 Cookie（必须包含 `__pus`、`__puus`）
+- **Loon 自动抓取**：
+  1. 开启 `开启夸克采集`。
+  2. 用手机 Safari 访问 <https://pan.quark.cn> 并登录（若移动页提示打开 App，点浏览器菜单 **「请求桌面网站」**）。
+  3. 进入网盘首页刷新或点开容量页，触发以下任一接口后自动验证并上传：
+     - `pan.quark.cn/account/info`
+     - `drive-pc.quark.cn/1/clouddrive/capacity/growth/info` 或 `member`
+     - `drive-m.quark.cn/1/clouddrive/capacity/growth/info` 或 `member`
+- **电脑手动获取**：
+  1. Chrome/Edge 登录 <https://pan.quark.cn>。
+  2. 按 `F12` → **Network（网络）** → 刷新页面 → 搜索 `info` 或 `member`。
+  3. 点开请求，在 **Request Headers（请求标头）** 里复制整行 `Cookie` 填入 Arcadia `QUARK_COOKIE`。
+
+### 3.2 赛默飞图书馆（`THERMO_TOKEN`）
+- **核心字段**：请求头 `Authorization`（格式为 `Bearer eyJ...`）
+- **Loon 自动抓取**：
+  1. 开启 `开启赛默飞采集`。
+  2. 打开微信，进入 **「色谱质谱应用图书馆」** 小程序并登录。
+  3. 点击底部 **「我的」** 页面（触发 `cmdebook.thermofisher.com.cn/weixin/member`），收到同步通知即完成。
+- **手动获取**：
+  - 使用抓包工具抓取该小程序发往 `cmdebook.thermofisher.com.cn/weixin/` 的任意请求，复制请求头中的 `Authorization` 完整值（含 `Bearer ` 前缀）填入 `THERMO_TOKEN`。
+
+### 3.3 京东（`JD_COOKIE`，仅 Loon 同步，供第三方库使用）
+- **核心字段**：`pt_key=...; pt_pin=...;`
+- **Loon 自动抓取**：
+  1. 开启 `开启京东采集`。
+  2. 用手机 Safari 访问 <https://home.m.jd.com>（或 <https://m.jd.com>）登录京东账号并点击 **「我的」**（触发 `me-api.jd.com/user_new/info/GetJDUserInfoUnion`）。
+  3. 插件会自动精简提取 `pt_key` 和 `pt_pin`，并优先写入标准变量名 `JD_COOKIE`（方便直接在 Arcadia 配合 `6dylan6/jdpro`、`KingRan/KR` 等第三方库使用；多账号自动加后缀隔离）。
+- **电脑手动获取**：
+  1. Chrome/Edge 打开 <https://m.jd.com>，按 `F12` 切换到手机仿真视图并登录。
+  2. 切换到 **Application（应用）→ Cookies → `https://m.jd.com`**。
+  3. 分别复制 `pt_key` 和 `pt_pin` 的值，按格式 `pt_key=你的值; pt_pin=你的值;` 填入 Arcadia `JD_COOKIE`。
+- **提示**：`pt_key` 有效期通常为 15–30 天，失效后重新打开 <https://home.m.jd.com> 即可自动覆盖更新；建议在第三方京东库中只开启少量低频签到任务以降低风控概率。
+
+### 3.4 阿里云盘（`ALIPAN_REFRESH_TOKEN`）
+- **核心字段**：`refresh_token`（纯字符串，不是 Cookie）
+- **Loon 自动抓取**：
+  1. 开启 `开启阿里云盘采集`。
+  2. 用手机浏览器访问 <https://www.alipan.com> 登录（如已登录但未触发，可退出重登一次，或打开阿里云盘 App 触发令牌刷新），命中响应接口 `auth.alipan.com/v2/account/token`（兼容 `auth.aliyundrive.com`）后自动提取 `refresh_token`。
+- **电脑手动获取（最简单）**：
+  1. Chrome/Edge 登录 <https://www.alipan.com>。
+  2. 按 `F12` → 切到 **Console（控制台）**，粘贴回车：
+     ```js
+     JSON.parse(localStorage.getItem('token')).refresh_token
+     ```
+  3. 复制输出的纯字符串（不含引号）填入 Arcadia `ALIPAN_REFRESH_TOKEN`。
+
+### 3.5 天翼云盘（`CLOUD189_COOKIE`）
+- **核心字段**：完整 Cookie（必须包含 `COOKIE_LOGIN_USER`）
+- **Loon 自动抓取**：
+  1. 开启 `开启天翼云盘采集`。
+  2. 用手机 Safari 访问 <https://cloud.189.cn> 并登录（若跳转 App，点 **「请求桌面网站」**）。
+  3. 进入网盘首页刷新（触发 `cloud.189.cn/api/portal/v2/getUserBriefInfo.action` 或 `api.cloud.189.cn/mkt/userSign`），验证通过即自动同步。
+- **电脑手动获取**：
+  1. Chrome/Edge 登录 <https://cloud.189.cn>。
+  2. 按 `F12` → **Network** → 刷新页面 → 搜索 `getUserBriefInfo.action`。
+  3. 复制请求头中完整的 `Cookie`（确认内含 `COOKIE_LOGIN_USER=`）填入 Arcadia `CLOUD189_COOKIE`。
+
+### 3.6 网易云音乐（`NETEASE_COOKIE`）
+- **核心字段**：`MUSIC_U`（推荐同时带上 `__csrf`）
+- **Loon 自动抓取**：
+  1. 开启 `开启网易云音乐采集`。
+  2. 用手机 Safari 访问 <https://music.163.com>，点浏览器菜单 **「请求桌面网站」** 后登录账号并刷新首页。
+  3. 命中 `music.163.com/weapi/nuser/account/get` 响应后，插件自动提取 `MUSIC_U`（及 `__csrf`）并同步。
+- **电脑手动获取**：
+  1. Chrome/Edge 登录 <https://music.163.com>。
+  2. 按 `F12` → **Application → Cookies → `https://music.163.com`**。
+  3. 复制 `MUSIC_U`（以及可选的 `__csrf`），填入 `MUSIC_U=你的值; __csrf=你的值`（只填 `MUSIC_U=你的值` 也可正常运行）到 Arcadia `NETEASE_COOKIE`。
+
+### 3.7 顺丰速运（`SF_COOKIE`）
+- **核心字段**：含 `sessionId` 的 Cookie，或顺丰官方 `https://mcs-mimp-web.sf-express.com/mcs-mimp/...` 授权链接
+- **Loon 自动抓取**：
+  1. 开启 `开启顺丰速运采集`。
+  2. 打开微信 **「顺丰速运+」** 小程序（或顺丰速运 App），进入 **「我的 → 会员 / 积分 / 每日签到」** 页面。
+  3. 触发 `mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~...` 后自动提取含 `sessionId` 的 Cookie 并同步。
+- **手动获取**：
+  - 抓包顺丰小程序上述接口请求头里的完整 `Cookie`（必须包含 `sessionId=...`），或抓取顺丰会员页跳转时带参数的官方 `https://mcs-mimp-web.sf-express.com/mcs-mimp/...` 链接，直接填入 Arcadia `SF_COOKIE`。
+
+### 3.8 森空岛 / 明日方舟（`SKLAND_TOKEN`）
+- **核心字段**：鹰角通行证 `token`（纯字符串，即接口返回的 `data.content`）
+- **Loon 自动抓取**：
+  1. 开启 `开启森空岛采集`。
+  2. 用手机 Safari 访问 <https://www.skland.com> 登录鹰角通行证。
+  3. 登录成功后，在**同一个 Safari** 打开 <https://web-api.skland.com/account/info/hg> 一次，脚本会自动读取响应 JSON 里的 `data.content`、校验可用性并同步。
+- **电脑手动获取（最简单）**：
+  1. 浏览器登录 <https://www.skland.com>。
+  2. 在同浏览器地址栏直接访问 <https://web-api.skland.com/account/info/hg>。
+  3. 页面会显示一段 JSON，复制 `"content": "..."` 引号里的字符串填入 Arcadia `SKLAND_TOKEN`。
+
+### 3.9 哔哩哔哩（`BILIBILI_COOKIE`）
+- **核心字段**：完整 Cookie（必须包含 `SESSDATA`、`bili_jct`）
+- **Loon 自动抓取**：
+  1. 开启 `开启 B 站采集`。
+  2. 用手机 Safari 访问 <https://www.bilibili.com>（点 **「请求桌面网站」**），登录并刷新首页。
+  3. 命中 `api.bilibili.com/x/web-interface/nav` 后验证登录态并自动同步。
+- **电脑手动获取**：
+  1. Chrome/Edge 登录 <https://www.bilibili.com>。
+  2. 按 `F12` → **Network** → 刷新页面 → 搜索 `nav`（找到 `api.bilibili.com/x/web-interface/nav`）。
+  3. 复制请求头中的完整 `Cookie`（确认包含 `SESSDATA` 和 `bili_jct`）填入 Arcadia `BILIBILI_COOKIE`。
+
+### 3.10 百度贴吧（`TIEBA_COOKIE`）
+- **核心字段**：`BDUSS`（支持完整 Cookie，也支持只填裸 `BDUSS` 值）
+- **Loon 自动抓取**：
+  1. 开启 `开启贴吧采集`。
+  2. 用手机 Safari 访问 <https://tieba.baidu.com> 登录账号并刷新首页（触发 `tieba.baidu.com/dc/common/tbs` 或 `tieba.baidu.com/mo/q/newmoindex`）。
+- **电脑手动获取**：
+  1. Chrome/Edge 登录 <https://tieba.baidu.com>。
+  2. 按 `F12` → **Application → Cookies → `https://tieba.baidu.com`**。
+  3. 复制 `BDUSS` 的值，直接填入 `BDUSS=你的值`（或直接填裸 `BDUSS` 字符串、或整条 Cookie）到 Arcadia `TIEBA_COOKIE`。
+
+### 3.11 V2EX（`V2EX_COOKIE`）
+- **核心字段**：完整 Cookie（必须包含 `A2`）
+- **Loon 自动抓取**：
+  1. 开启 `开启 V2EX 采集`。
+  2. 用手机 Safari 登录 <https://www.v2ex.com>。
+  3. 直接访问每日登录奖励页 <https://www.v2ex.com/mission/daily> 一次，验证通过即自动同步。
+- **电脑手动获取**：
+  1. 浏览器登录 <https://www.v2ex.com> 后访问 <https://www.v2ex.com/mission/daily>。
+  2. 按 `F12` → **Network** → 点选 `daily` 文档请求 → 复制请求头中的完整 `Cookie`（确认包含 `A2=`）填入 Arcadia `V2EX_COOKIE`。
+- **提示**：若 Arcadia 所在服务器 IP 触发 Cloudflare 盾或人机校验，脚本会主动报错停止而不会尝试绕过。
+
+> 隐私说明：Loon 插件仅读取上述特定认证接口的最小必要凭据，不读取其他站点、请求体或网盘文件内容，也不在日志或本地持久化中保存明文 Cookie/Token。Cookie/Token 本身拥有账号登录权限，请勿泄露给他人，分享 Arcadia 面板日志前也请先脱敏。
 
 ## 4. 配置服务器签到
 
