@@ -80,6 +80,27 @@ test("alipan: rejects multi-account / invalid tokens before network", async () =
   }
 });
 
+test("alipan: degrades gracefully when sign_in_reward returns 403 Forbidden after check-in succeeded", async () => {
+  const f = mockJsonFetch([
+    { json: { access_token: "acc_tok", refresh_token: "valid_refresh_token_123456" } },
+    {
+      json: {
+        success: true,
+        result: {
+          signInCount: 5,
+          signInLogs: [{ day: 5, status: "normal", isReward: false }]
+        }
+      }
+    },
+    { status: 403, json: { code: "Forbidden", message: "请升级最新客户端访问" } }
+  ]);
+  const res = await alipan.checkin({ refreshToken: '"valid_refresh_token_123456"', fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "signed-pending-claim");
+  assert.equal(res.signInCount, 5);
+  assert.equal(res.rewardClientBlocked, true);
+  assert.match(alipan.formatSummaryLine(res), /本月累计 5 天.*403 Forbidden/);
+});
+
 // --- Bilibili ---
 test("bilibili: checks nav, verifies daily login and signs manga by default (handles HTTP 400 duplicate), supports opt-in live", async () => {
   const f = mockJsonFetch([

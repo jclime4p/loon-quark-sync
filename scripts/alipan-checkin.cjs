@@ -63,6 +63,7 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
         Accept: "application/json",
         Origin: "https://www.alipan.com",
         Referer: "https://www.alipan.com/",
+        "x-canary": "client=Android,app=adrive,version=v6.10.0",
         "User-Agent": UA
       };
       if (authToken) headers.Authorization = "Bearer " + authToken;
@@ -92,6 +93,7 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
       if (status === 400 || status === 401 || status === 403) {
         const err = new Error(`阿里云盘「${stepLabel}」鉴权失败（HTTP ${status}${errCode}）：refresh_token 可能已过期或客户端受限`);
         err.httpStatus = status;
+        err.apiCode = errCode ? errCode.replace(/^, code=/, "") : "";
         throw err;
       }
       if (status === 429) throw new Error(`阿里云盘「${stepLabel}」请求过于频繁（HTTP 429），请稍后再试`);
@@ -141,8 +143,18 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
 
   const claimedDays = [];
   const rewards = [];
+  let rewardClientBlocked = false;
   for (const day of targetDays) {
-    const rewardRes = await postJson(SIGN_REWARD_URL, { signInDay: day }, accessToken, "领取奖励");
+    let rewardRes;
+    try {
+      rewardRes = await postJson(SIGN_REWARD_URL, { signInDay: day }, accessToken, "领取奖励");
+    } catch (err) {
+      if (err && err.httpStatus === 403 && (!err.apiCode || err.apiCode === "Forbidden")) {
+        rewardClientBlocked = true;
+        break;
+      }
+      throw err;
+    }
     if (!rewardRes || rewardRes.success !== true) {
       throw new Error(`阿里云盘第 ${day} 天签到奖励领取失败`);
     }
@@ -154,10 +166,11 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
   }
 
   return {
-    state: claimedDays.length ? "signed" : "already-claimed",
+    state: claimedDays.length ? "signed" : (rewardClientBlocked ? "signed-pending-claim" : "already-claimed"),
     signInCount,
     claimedDays,
     rewards,
+    rewardClientBlocked,
     tokenRotated
   };
 }
@@ -166,6 +179,8 @@ function formatSummaryLine(result) {
   const parts = [];
   if (result.state === "checked") {
     parts.push("阿里云盘 refresh_token 有效（仅检查，未触发签到）");
+  } else if (result.state === "signed-pending-claim") {
+    parts.push(`阿里云盘签到完成（本月累计 ${result.signInCount} 天）；奖励领取受官方客户端限制（403 Forbidden），可月底在 App 签到页统一领取`);
   } else if (result.state === "already-claimed") {
     parts.push(`阿里云盘签到完成（本月累计 ${result.signInCount} 天），今日无待领奖励`);
   } else {
