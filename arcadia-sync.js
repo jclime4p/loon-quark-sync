@@ -9,7 +9,7 @@
   var CRON_TAG = "loon-arcadia-sync";
   var LEGACY_SYNC_TASK_NAME = "自动更新签到仓库（loon-quark-sync）";
   var CHECKIN_TASK_NAME = "多平台每日自动签到（loon-quark-sync）";
-  var CHECKIN_SHELL = 'if [ -d "' + REPO_DIR + '/.git" ]; then git -C "' + REPO_DIR + '" pull --ff-only || true; else git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && node "' + REPO_DIR + '/checkin-all.cjs"';
+  var CHECKIN_SHELL = 'T=""; command -v timeout >/dev/null 2>&1 && T="timeout 15"; if [ -d "' + REPO_DIR + '/.git" ]; then $T git -C "' + REPO_DIR + '" pull --ff-only || true; else $T git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/checkin-all.cjs" --node';
 
   var CONFIG_NOTICE_KEY = "loon-arcadia-sync:v1:config:notice";
   var TOTAL_BUDGET_MS = 13000;
