@@ -48,7 +48,7 @@
       envArg: "jd_env",
       defaultEnv: "JD_COOKIE",
       preferBareEnv: true,
-      match: /^https:\/\/(?:me-api\.jd\.com\/user_new\/info\/GetJDUserInfoUnion|home\.m\.jd\.com\/(?:(?:\?|$)|myJd\/(?:new)?home\.action)|wq\.jd\.com\/user\/info\/QueryJDUserInfo|api\.m\.jd\.com\/client\.action\?[^#\r\n]*functionId=(?:signBean|queryJDUserInfo|myjd|personinfoBusiness))/i,
+      match: /^https:\/\/(?:me-api\.jd\.com\/user_new\/info\/GetJDUserInfoUnion|home\.m\.jd\.com\/(?!.*\.(?:js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf)(?:\?|$))|m\.jd\.com\/?(?:\?|$)|wq\.jd\.com\/user\/info\/QueryJDUserInfo|api\.m\.jd\.com\/client\.action(?:\?|$))/i,
       validateUrl: "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion",
       fallbackValidateUrl: "https://wq.jd.com/user/info/QueryJDUserInfo?sceneval=2"
     },
@@ -868,8 +868,11 @@
           Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_DESKTOP
         }, undefined, alive);
         var g = qRes.data;
-        if (!g || g.code !== 0 || g.status !== 200 || !g.data || !g.data.cap_sign || typeof g.data.cap_sign.sign_daily !== "boolean") {
-          fail("夸克凭据验证失败，请登录网页版重新获取");
+        if (!g || g.code !== 0 || (g.status !== undefined && g.status !== 200) || !g.data || !g.data.cap_sign || typeof g.data.cap_sign.sign_daily !== "boolean") {
+          var qDiag = "code=" + String(g && g.code !== undefined ? g.code : "?") +
+            ", status=" + String(g && g.status !== undefined ? g.status : "?") +
+            ", cap_sign=" + String(Boolean(g && g.data && g.data.cap_sign));
+          fail("夸克凭据验证失败（" + qDiag + "），请登录网页版重新获取");
         }
         if (applySetCookies(extraMeta.cookieMap, qRes.headers, ["__pus", "__puus"])) {
           rawValue = formatCookie(extraMeta.cookieMap);

@@ -131,7 +131,7 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **核心字段**：`pt_key=...; pt_pin=...;`
 - **Loon 自动抓取**：
   1. 开启 `开启京东采集`。
-  2. 用手机 Safari 访问 <https://home.m.jd.com>（登录京东账号后点「我的」刷新），或在京东 App 打开「我的 / 领京豆」（支持 `home.m.jd.com`、`wq.jd.com`、`me-api.jd.com`、`api.m.jd.com` 多接口自动命中）。
+  2. 用手机 Safari 访问 <https://m.jd.com> 或 <https://home.m.jd.com> 登录并点「我的」，或者直接打开 **京东 App** 进入「我的 / 领京豆」即可（覆盖 `m.jd.com`、`home.m.jd.com`、`wq.jd.com`、`me-api.jd.com`、`api.m.jd.com/client.action`）。
   3. 插件会自动精简提取 `pt_key` 和 `pt_pin`，并优先写入标准变量名 `JD_COOKIE`（方便直接在 Arcadia 配合 `6dylan6/jdpro`、`KingRan/KR` 等第三方库使用；多账号自动加后缀隔离）。
 - **电脑手动获取**：
   1. Chrome/Edge 打开 <https://m.jd.com>，按 `F12` 切换到手机仿真视图并登录。
@@ -143,9 +143,9 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **核心字段**：`refresh_token`（纯字符串，不是 Cookie）
 - **Loon 自动抓取**：
   1. 开启 `开启阿里云盘采集`。
-  2. 用手机 Safari 打开一个 **无痕/私密浏览标签页** 访问 <https://www.alipan.com> 并完成一次**全新登录**（如果原本就处于已登录状态，刷新页面不会重新请求令牌接口；支持 `auth/api.(alipan|aliyundrive).com/(v2/account/token|token/refresh)`）。
+  2. 用手机 Safari 打开一个 **无痕/私密浏览标签页**，先在浏览器菜单点 **「请求桌面网站」**，再访问 **`https://www.alipan.com/sign/in`** 完成登录（直接打开 `www.alipan.com` 移动页会只显示下载 App 页面而没有登录入口；如果原本已登录，单纯刷新不会重新请求令牌接口）。
 - **电脑手动获取（最简单）**：
-  1. Chrome/Edge 登录 <https://www.alipan.com>。
+  1. Chrome/Edge 登录 <https://www.alipan.com/sign/in>。
   2. 按 `F12` → 切到 **Console（控制台）**，粘贴回车：
      ```js
      JSON.parse(localStorage.getItem('token')).refresh_token
