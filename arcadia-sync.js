@@ -1,4 +1,4 @@
-/* Unified Loon -> Arcadia credential sync & auto-bootstrap (11 platforms). Zero remote deps; never logs credentials. */
+/* Unified Loon -> Arcadia credential sync & auto-bootstrap (12 platforms). Zero remote deps; never logs credentials. */
 (function () {
   "use strict";
   var OWNER = "loon-arcadia-sync:v1";
@@ -86,6 +86,15 @@
       defaultEnv: "SF_COOKIE",
       match: /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/share\/(?:weChat|app)\/(?:shareRedirect|activityRedirect|shareGiftReceiveRedirect)/i,
       responseMatch: /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/commonPost\/~memberNonactivity~/i
+    },
+    oppo: {
+      id: "oppo",
+      label: "OPPO商城",
+      enabledArg: "oppo_enabled",
+      envArg: "oppo_env",
+      defaultEnv: "OPPO_COOKIE",
+      match: /^https:\/\/(?:hd\.opposhop\.cn\/api|msec\.opposhop\.cn)\/cn\/oapi\/marketing\/cumulativeSignIn\/(?:getSignInDetail|signIn)\/?(?:\?|$)/i,
+      validateUrl: "https://hd.opposhop.cn/api/cn/oapi/marketing/cumulativeSignIn/getSignInDetail"
     },
     skland: {
       id: "skland",
@@ -432,6 +441,7 @@
     });
     return (counts.__pus > 1) || (counts.__puus > 1) || (counts.kps > 1) || (counts.pt_key > 1) || (counts.pt_pin > 1) ||
       (counts.COOKIE_LOGIN_USER > 1) || (counts.MUSIC_U > 1) || (counts.sessionId > 1) ||
+      (counts.NEWOPPOSID > 1) || (counts.TOKENSID > 1) ||
       (counts.SESSDATA > 1) || (counts.BDUSS > 1) || (counts.A2 > 1);
   }
 
@@ -505,6 +515,61 @@
       return out;
     }
     return null;
+  }
+
+  function extractOppoCredential(url, headers) {
+    var rawCookie = String(header(headers, "cookie") || "").trim();
+    var cookieMap = rawCookie ? parseCookieMap(rawCookie, ["NEWOPPOSID", "TOKENSID"]) : Object.create(null);
+    var newOppoSid = String(header(headers, "newopposid") || cookieMap.NEWOPPOSID || "").trim();
+    var tokenSid = String(cookieMap.TOKENSID || "").trim();
+    if (!newOppoSid && !tokenSid) return null;
+    if (/[\r\n\x00;]/.test(newOppoSid) || /[\r\n\x00;]/.test(tokenSid)) fail("OPPO 凭据格式不正确");
+
+    var openid = String(header(headers, "openid") || "").trim();
+    if (/[\r\n\x00;]/.test(openid)) openid = "";
+    var sChannel = String(header(headers, "s_channel") || "program_wx").trim();
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(sChannel)) sChannel = "program_wx";
+
+    var activityId = "";
+    var qIdx = String(url || "").indexOf("?");
+    if (qIdx >= 0) {
+      var qStr = String(url).slice(qIdx + 1).split("#", 1)[0];
+      qStr.split("&").forEach(function (pair) {
+        var at = pair.indexOf("=");
+        if (at < 1) return;
+        if (pair.slice(0, at) === "activityId") {
+          var v = pair.slice(at + 1).trim();
+          if (/^[0-9]{6,24}$/.test(v)) activityId = v;
+        }
+      });
+    }
+
+    var referer = String(header(headers, "referer") || "");
+    var bpMatch = /\/bp\/([A-Za-z0-9_-]{6,64})/.exec(referer);
+    var bp = bpMatch ? bpMatch[1] : "";
+
+    var parts = [];
+    if (newOppoSid) parts.push("NEWOPPOSID=" + newOppoSid);
+    if (tokenSid) parts.push("TOKENSID=" + tokenSid);
+    if (openid) parts.push("openid=" + openid);
+    if (activityId) parts.push("activityId=" + activityId);
+    parts.push("s_channel=" + sChannel);
+    if (bp) parts.push("bp=" + bp);
+    Object.keys(cookieMap).sort().forEach(function (k) {
+      if (k === "NEWOPPOSID" || k === "TOKENSID" || k === "openid" || k === "activityId" || k === "s_channel" || k === "bp") return;
+      parts.push(k + "=" + cookieMap[k]);
+    });
+
+    return {
+      newOppoSid: newOppoSid,
+      tokenSid: tokenSid,
+      openid: openid,
+      activityId: activityId,
+      sChannel: sChannel,
+      bp: bp,
+      cookieHeader: rawCookie,
+      value: parts.join("; ")
+    };
   }
 
   function extractCronList(result) {
@@ -809,7 +874,7 @@
       var rawValue = "";
       var fingerprint = "";
       var accountIdentity = "";
-      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null, sfKind: "" };
+      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null, sfKind: "", oppoMeta: null };
 
       if (platform.id === "quark") {
         var qm = extractQuarkMobileParams(ctx.request.url || "", ctx.request.headers);
@@ -848,6 +913,13 @@
         if (!rawValue || rawValue.length < 16 || /[\s\r\n\x00]/.test(rawValue)) return;
         accountIdentity = aliResp.user_id ? "uid:" + String(aliResp.user_id) : rawValue;
         fingerprint = sha256(rawValue);
+      } else if (platform.id === "oppo") {
+        var om = extractOppoCredential(ctx.request.url || "", ctx.request.headers);
+        if (!om) return;
+        extraMeta.oppoMeta = om;
+        rawValue = om.value;
+        accountIdentity = om.openid ? ("wx:" + om.openid) : (om.newOppoSid || om.tokenSid);
+        fingerprint = sha256((om.newOppoSid || om.tokenSid) + "\n" + om.openid + "\n" + om.activityId);
       } else if (platform.id === "skland") {
         if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
         var skResp;
@@ -1009,6 +1081,30 @@
         var sfSameHostRedirect = sfCheck.status >= 300 && sfCheck.status < 400 && /^https:\/\/mcs-mimp-web\.sf-express\.com\//i.test(sfLoc);
         if (sfCheck.status < 200 || sfCheck.status >= 400 || (!sfSetCookie && !sfSameHostRedirect)) {
           fail("顺丰长效链接校验失败，请重新在顺丰 App/小程序进入「我的 → 会员/积分」");
+        }
+      } else if (platform.id === "oppo") {
+        if (extraMeta.oppoMeta && extraMeta.oppoMeta.activityId) {
+          var oHeaders = {
+            Accept: "application/json, text/plain, */*",
+            Referer: "https://hd.opposhop.cn/bp/" + (extraMeta.oppoMeta.bp || "b371ce270f7509f0"),
+            Origin: "https://hd.opposhop.cn",
+            s_channel: extraMeta.oppoMeta.sChannel,
+            "User-Agent": UA_WX
+          };
+          if (extraMeta.oppoMeta.newOppoSid) oHeaders.NEWOPPOSID = extraMeta.oppoMeta.newOppoSid;
+          if (extraMeta.oppoMeta.openid) oHeaders.openid = extraMeta.oppoMeta.openid;
+          if (extraMeta.oppoMeta.cookieHeader) oHeaders.Cookie = extraMeta.oppoMeta.cookieHeader;
+          var oRes = await requestJson(
+            "OPPO商城",
+            "get",
+            platform.validateUrl + "?activityId=" + encodeURIComponent(extraMeta.oppoMeta.activityId),
+            oHeaders,
+            undefined,
+            alive
+          );
+          if (!oRes.data || (oRes.data.code !== 200 && oRes.data.code !== 0) || !oRes.data.data) {
+            fail("OPPO 商城登录态验证失败（code=" + String(oRes.data && oRes.data.code !== undefined ? oRes.data.code : "?") + "），请重新打开小程序签到页");
+          }
         }
       } else if (platform.id === "skland") {
         var sRes = await requestJson("森空岛", "post", platform.validateUrl, {

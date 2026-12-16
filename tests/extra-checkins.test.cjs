@@ -7,6 +7,7 @@ const alipan = require("../scripts/alipan-checkin.cjs");
 const cloud189 = require("../scripts/cloud189-checkin.cjs");
 const netease = require("../scripts/netease-checkin.cjs");
 const sf = require("../scripts/sf-checkin.cjs");
+const oppo = require("../scripts/oppo-checkin.cjs");
 const bilibili = require("../scripts/bilibili-checkin.cjs");
 const tieba = require("../scripts/tieba-checkin.cjs");
 const skland = require("../scripts/skland-checkin.cjs");
@@ -318,4 +319,25 @@ test("sf: computes deterministic MD5 signature, signs with Cookie or official UR
   assert.match(sf.formatSummaryLine(res), /累计签到 5 天/);
 
   assert.throws(() => sf.parseCredential("https://evil.example/mcs-mimp/share"), /顺丰官方/);
+});
+
+// --- OPPO Mall ---
+test("oppo: queries sign-in detail, signs in when unsigned, auto-discovers activityId and rejects missing auth", async () => {
+  const f = mockJsonFetch([
+    { json: { code: 200, data: { todaySignIn: false, signInDayNum: 3 } } },
+    { json: { code: 200, data: { awardValue: 10, awardName: "积分", signInDayNum: 4 } } }
+  ]);
+  const res = await oppo.checkin({
+    credential: "NEWOPPOSID=sid_fake_123; openid=wx_oid_1; activityId=1838147945355288576; s_channel=program_wx",
+    fetchImpl: f.fetchImpl
+  });
+  assert.equal(res.state, "signed");
+  assert.equal(res.signDays, 4);
+  assert.equal(res.award, "积分 +10");
+  assert.equal(f.calls[0].headers.NEWOPPOSID, "sid_fake_123");
+  assert.equal(f.calls[0].headers.openid, "wx_oid_1");
+  assert.match(oppo.formatSummaryLine(res), /OPPO 商城签到成功；奖励：积分 \+10；累计 4 天/);
+
+  assert.equal(oppo.extractActivityIdFromHtml('{"activityId":"1900123456789012345"}'), "1900123456789012345");
+  assert.throws(() => oppo.parseCredential("openid=wx1; activityId=123456"), /NEWOPPOSID 或 TOKENSID/);
 });

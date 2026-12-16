@@ -6,6 +6,7 @@ const alipan = require("./scripts/alipan-checkin.cjs");
 const cloud189 = require("./scripts/cloud189-checkin.cjs");
 const netease = require("./scripts/netease-checkin.cjs");
 const sf = require("./scripts/sf-checkin.cjs");
+const oppo = require("./scripts/oppo-checkin.cjs");
 const bilibili = require("./scripts/bilibili-checkin.cjs");
 const tieba = require("./scripts/tieba-checkin.cjs");
 const skland = require("./scripts/skland-checkin.cjs");
@@ -73,6 +74,14 @@ const PROVIDERS = [
     overrideEnv: "SF_ENV_NAME",
     run: ({ secret, checkOnly, fetchImpl, envName }) => sf.checkin({ credential: secret, checkOnly, fetchImpl, envName }),
     format: sf.formatSummaryLine
+  },
+  {
+    id: "oppo",
+    name: "OPPO 商城",
+    defaultEnv: "OPPO_COOKIE",
+    overrideEnv: "OPPO_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => oppo.checkin({ credential: secret, checkOnly, fetchImpl, envName }),
+    format: oppo.formatSummaryLine
   },
   {
     id: "bilibili",

@@ -378,7 +378,7 @@ test("disabled platform performs zero network calls and reset clears all platfor
   await sync.run(f.ctx);
   assert.equal(f.store.has(cfg.platformKey("quark")), false);
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
-  assert.match(f.notifications[0], /已清除本机 11 个平台/);
+  assert.match(f.notifications[0], /已清除本机 12 个平台/);
 });
 
 test("captures Quark mobile App kps/sign/vcode credentials and gives clear guidance when web cap_sign is absent", async () => {
@@ -440,4 +440,32 @@ test("captures SF long-lived redirect URL and prevents short-lived sessionId Coo
   f.ctx.response = { status: 200, body: JSON.stringify({ success: true, obj: {} }) };
   await sync.run(f.ctx);
   assert.equal(f.envs.get(sfEntry[0]).value, sfLongUrl);
+});
+
+test("captures OPPO Mall mini-program NEWOPPOSID + openid + activityId and validates detail endpoint", async () => {
+  const f = fixture({
+    args: { oppo_enabled: true },
+    httpOverride: (method, request) => {
+      if (request.url === "https://hd.opposhop.cn/api/cn/oapi/marketing/cumulativeSignIn/getSignInDetail?activityId=1838147945355288576") {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 200, data: { todaySignIn: false, signInDayNum: 2 } }) };
+      }
+      return null;
+    }
+  });
+  delete f.ctx.args.oppo_env;
+
+  f.ctx.request = {
+    url: "https://hd.opposhop.cn/api/cn/oapi/marketing/cumulativeSignIn/getSignInDetail?activityId=1838147945355288576",
+    headers: {
+      NEWOPPOSID: "oppo_sid_abc",
+      openid: "wx_open_999",
+      s_channel: "program_wx",
+      Referer: "https://hd.opposhop.cn/bp/b371ce270f7509f0"
+    }
+  };
+  f.ctx.response = null;
+  await sync.run(f.ctx);
+  const oppoEntry = [...f.envs.entries()].find(([k]) => k.startsWith("OPPO_COOKIE_"));
+  assert.ok(oppoEntry);
+  assert.equal(oppoEntry[1].value, "NEWOPPOSID=oppo_sid_abc; openid=wx_open_999; activityId=1838147945355288576; s_channel=program_wx; bp=b371ce270f7509f0");
 });

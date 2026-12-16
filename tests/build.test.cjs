@@ -52,7 +52,7 @@ test("buildPlugin replaces all script targets for remote HTTPS and --local modes
     const thermoPlugin = fs.readFileSync(path.join(allOut, "thermo-sync.plugin"), "utf8");
     assert.equal((thermoPlugin.match(/script\("thermo-sync\.js",/g) || []).length, 4);
     const arcadiaPlugin = fs.readFileSync(path.join(allOut, "arcadia-sync.plugin"), "utf8");
-    assert.equal((arcadiaPlugin.match(/script\("arcadia-sync\.js",/g) || []).length, 15);
+    assert.equal((arcadiaPlugin.match(/script\("arcadia-sync\.js",/g) || []).length, 16);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

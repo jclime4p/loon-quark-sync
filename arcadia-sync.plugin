@@ -1,5 +1,5 @@
 #!name = Arcadia 一体化凭据同步与任务托管
-#!desc = 一台手机只填一次 Arcadia 地址与令牌，按需开启夸克/赛默飞/京东/阿里云盘/天翼云盘/网易云/顺丰/森空岛/B站/贴吧/V2EX 采集（仅拦截轻量认证接口，不解视频图片流，省电无感），自动绑定槽位、失效重登原地覆盖，一键在 Arcadia 维护单条「拉库+每日签到」任务。
+#!desc = 一台手机只填一次 Arcadia 地址与令牌，按需开启夸克/赛默飞/京东/阿里云盘/天翼云盘/网易云/顺丰/OPPO商城/森空岛/B站/贴吧/V2EX 采集（仅拦截轻量认证接口，不解视频图片流，省电无感），自动绑定槽位、失效重登原地覆盖，一键在 Arcadia 维护单条「拉库+每日签到」任务。
 #!author = jclime4p
 #!homepage = https://github.com/jclime4p/loon-quark-sync
 #!loon_version = 3.5.1(983)
@@ -20,6 +20,7 @@ alipan_enabled = switch,false,type=boolean,tag=开启阿里云盘采集
 cloud189_enabled = switch,false,type=boolean,tag=开启天翼云盘采集
 netease_enabled = switch,false,type=boolean,tag=开启网易云音乐采集
 sf_enabled = switch,false,type=boolean,tag=开启顺丰速运采集
+oppo_enabled = switch,false,type=boolean,tag=开启 OPPO 商城采集
 skland_enabled = switch,false,type=boolean,tag=开启森空岛采集
 bilibili_enabled = switch,false,type=boolean,tag=开启 B 站采集
 tieba_enabled = switch,false,type=boolean,tag=开启贴吧采集
@@ -35,12 +36,13 @@ request if ${url} ~= /^https:\/\/(?:cloud\.189\.cn\/api\/portal\/v2\/getUserBrie
 request if ${url} ~= /^https:\/\/(?:y\.)?music\.163\.com\/(?:(?:discover|my|m)?\/?(?:\?|$)|(?:weapi\/(?:w\/)?nuser\/account\/get|api\/nuser\/account\/get|weapi\/user\/))/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${netease_enabled}}) with enable=${netease_enabled}, tag="Arcadia-网易云采集", timeout=15
 request if ${url} ~= /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/share\/(?:weChat|app)\/(?:shareRedirect|activityRedirect|shareGiftReceiveRedirect)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${sf_enabled}}) with enable=${sf_enabled}, tag="Arcadia-顺丰长效链接采集", timeout=15
 response if ${url} ~= /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/commonPost\/~memberNonactivity~/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${sf_enabled}}) with enable=${sf_enabled}, requires_body=true, tag="Arcadia-顺丰采集", timeout=15
+request if ${url} ~= /^https:\/\/(?:hd\.opposhop\.cn\/api|msec\.opposhop\.cn)\/cn\/oapi\/marketing\/cumulativeSignIn\/(?:getSignInDetail|signIn)\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${oppo_enabled}}) with enable=${oppo_enabled}, tag="Arcadia-OPPO商城采集", timeout=15
 response if ${url} ~= /^https:\/\/web-api\.skland\.com\/account\/info\/hg\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${skland_enabled}}) with enable=${skland_enabled}, requires_body=true, tag="Arcadia-森空岛采集", timeout=15
 request if ${url} ~= /^https:\/\/api\.bilibili\.com\/x\/web-interface\/nav\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${bilibili_enabled}}) with enable=${bilibili_enabled}, tag="Arcadia-B站采集", timeout=15
 request if ${url} ~= /^https:\/\/tieba\.baidu\.com\/(?:dc\/common\/tbs|mo\/q\/newmoindex)\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${tieba_enabled}}) with enable=${tieba_enabled}, tag="Arcadia-贴吧采集", timeout=15
 request if ${url} ~= /^https:\/\/www\.v2ex\.com\/mission\/daily\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${v2ex_enabled}}) with enable=${v2ex_enabled}, tag="Arcadia-V2EX采集", timeout=15
-generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${quark_enabled}, ${thermo_enabled}, ${jd_enabled}, ${alipan_enabled}, ${cloud189_enabled}, ${netease_enabled}, ${sf_enabled}, ${skland_enabled}, ${bilibili_enabled}, ${tieba_enabled}, ${v2ex_enabled}}) with tag="Arcadia：一键初始化任务并测试连接", timeout=15
+generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${quark_enabled}, ${thermo_enabled}, ${jd_enabled}, ${alipan_enabled}, ${cloud189_enabled}, ${netease_enabled}, ${sf_enabled}, ${oppo_enabled}, ${skland_enabled}, ${bilibili_enabled}, ${tieba_enabled}, ${v2ex_enabled}}) with tag="Arcadia：一键初始化任务并测试连接", timeout=15
 generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}}) with tag="Arcadia：清除本机全部去重记录", timeout=15
 
 [Mitm]
-hostname = pan.quark.cn, drive-pc.quark.cn, drive-m.quark.cn, drive-h.quark.cn, cmdebook.thermofisher.com.cn, me-api.jd.com, home.m.jd.com, m.jd.com, wq.jd.com, api.m.jd.com, auth.alipan.com, auth.aliyundrive.com, api.alipan.com, api.aliyundrive.com, cloud.189.cn, api.cloud.189.cn, music.163.com, y.music.163.com, mcs-mimp-web.sf-express.com, web-api.skland.com, api.bilibili.com, tieba.baidu.com, www.v2ex.com
+hostname = pan.quark.cn, drive-pc.quark.cn, drive-m.quark.cn, drive-h.quark.cn, cmdebook.thermofisher.com.cn, me-api.jd.com, home.m.jd.com, m.jd.com, wq.jd.com, api.m.jd.com, auth.alipan.com, auth.aliyundrive.com, api.alipan.com, api.aliyundrive.com, cloud.189.cn, api.cloud.189.cn, music.163.com, y.music.163.com, mcs-mimp-web.sf-express.com, hd.opposhop.cn, msec.opposhop.cn, web-api.skland.com, api.bilibili.com, tieba.baidu.com, www.v2ex.com
