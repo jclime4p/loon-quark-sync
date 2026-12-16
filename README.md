@@ -111,11 +111,8 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **核心字段**：完整 Cookie（必须包含 `__pus`、`__puus`）
 - **Loon 自动抓取**：
   1. 开启 `开启夸克采集`。
-  2. 用手机 Safari 访问 <https://pan.quark.cn> 并登录（若移动页提示打开 App，点浏览器菜单 **「请求桌面网站」**）。
-  3. 进入网盘首页刷新或点开容量页，触发以下任一接口后自动验证并上传：
-     - `pan.quark.cn/account/info`
-     - `drive-pc.quark.cn/1/clouddrive/capacity/growth/info` 或 `member`
-     - `drive-m.quark.cn/1/clouddrive/capacity/growth/info` 或 `member`
+  2. 用手机 Safari 访问 <https://pan.quark.cn> 并登录（**必须点浏览器菜单「请求桌面网站」**，否则移动页常跳转 App 或不发 `__puus`）。
+  3. 进入网盘文件列表并刷新（任意进入一个目录即可），命中 `drive-pc/m/h.quark.cn/1/clouddrive/(file/sort|config|member|capacity/growth/info|user/info)` 或 `pan.quark.cn/account/info` 后自动验证并上传。
 - **电脑手动获取**：
   1. Chrome/Edge 登录 <https://pan.quark.cn>。
   2. 按 `F12` → **Network（网络）** → 刷新页面 → 搜索 `info` 或 `member`。
@@ -134,7 +131,7 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **核心字段**：`pt_key=...; pt_pin=...;`
 - **Loon 自动抓取**：
   1. 开启 `开启京东采集`。
-  2. 用手机 Safari 访问 <https://home.m.jd.com>（或 <https://m.jd.com>）登录京东账号并点击 **「我的」**（触发 `me-api.jd.com/user_new/info/GetJDUserInfoUnion`）。
+  2. 用手机 Safari 访问 <https://home.m.jd.com>（登录京东账号后点「我的」刷新），或在京东 App 打开「我的 / 领京豆」（支持 `home.m.jd.com`、`wq.jd.com`、`me-api.jd.com`、`api.m.jd.com` 多接口自动命中）。
   3. 插件会自动精简提取 `pt_key` 和 `pt_pin`，并优先写入标准变量名 `JD_COOKIE`（方便直接在 Arcadia 配合 `6dylan6/jdpro`、`KingRan/KR` 等第三方库使用；多账号自动加后缀隔离）。
 - **电脑手动获取**：
   1. Chrome/Edge 打开 <https://m.jd.com>，按 `F12` 切换到手机仿真视图并登录。
@@ -146,7 +143,7 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **核心字段**：`refresh_token`（纯字符串，不是 Cookie）
 - **Loon 自动抓取**：
   1. 开启 `开启阿里云盘采集`。
-  2. 用手机浏览器访问 <https://www.alipan.com> 登录（如已登录但未触发，可退出重登一次，或打开阿里云盘 App 触发令牌刷新），命中响应接口 `auth.alipan.com/v2/account/token`（兼容 `auth.aliyundrive.com`）后自动提取 `refresh_token`。
+  2. 用手机 Safari 打开一个 **无痕/私密浏览标签页** 访问 <https://www.alipan.com> 并完成一次**全新登录**（如果原本就处于已登录状态，刷新页面不会重新请求令牌接口；支持 `auth/api.(alipan|aliyundrive).com/(v2/account/token|token/refresh)`）。
 - **电脑手动获取（最简单）**：
   1. Chrome/Edge 登录 <https://www.alipan.com>。
   2. 按 `F12` → 切到 **Console（控制台）**，粘贴回车：
@@ -170,8 +167,7 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **核心字段**：`MUSIC_U`（推荐同时带上 `__csrf`）
 - **Loon 自动抓取**：
   1. 开启 `开启网易云音乐采集`。
-  2. 用手机 Safari 访问 <https://music.163.com>，点浏览器菜单 **「请求桌面网站」** 后登录账号并刷新首页。
-  3. 命中 `music.163.com/weapi/nuser/account/get` 响应后，插件自动提取 `MUSIC_U`（及 `__csrf`）并同步。
+  2. 用手机 Safari 访问 <https://y.music.163.com/m/> 或 <https://music.163.com> 登录账号并刷新一次首页即可（无需切桌面版；已改为直接读取请求头 `MUSIC_U` 并主动调用账号接口验证后同步）。
 - **电脑手动获取**：
   1. Chrome/Edge 登录 <https://music.163.com>。
   2. 按 `F12` → **Application → Cookies → `https://music.163.com`**。

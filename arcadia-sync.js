@@ -18,6 +18,7 @@
   var DEDUPE_TTL_MS = 86400000;
 
   var UA_MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+  var UA_DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
   var UA_WX = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN";
 
   var PLATFORMS = {
@@ -27,7 +28,7 @@
       enabledArg: "quark_enabled",
       envArg: "quark_env",
       defaultEnv: "QUARK_COOKIE",
-      match: /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member))\/?(?:\?|$)/i,
+      match: /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member|config|file\/sort|user\/info))\/?(?:\?|$)/i,
       validateUrl: "https://drive-m.quark.cn/1/clouddrive/capacity/growth/info?pr=ucpro&fr=pc&uc_param_str="
     },
     thermo: {
@@ -47,8 +48,9 @@
       envArg: "jd_env",
       defaultEnv: "JD_COOKIE",
       preferBareEnv: true,
-      match: /^https:\/\/me-api\.jd\.com\/user_new\/info\/GetJDUserInfoUnion\/?(?:\?|$)/i,
-      validateUrl: "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion"
+      match: /^https:\/\/(?:me-api\.jd\.com\/user_new\/info\/GetJDUserInfoUnion|home\.m\.jd\.com\/(?:(?:\?|$)|myJd\/(?:new)?home\.action)|wq\.jd\.com\/user\/info\/QueryJDUserInfo|api\.m\.jd\.com\/client\.action\?[^#\r\n]*functionId=(?:signBean|queryJDUserInfo|myjd|personinfoBusiness))/i,
+      validateUrl: "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion",
+      fallbackValidateUrl: "https://wq.jd.com/user/info/QueryJDUserInfo?sceneval=2"
     },
     alipan: {
       id: "alipan",
@@ -56,7 +58,7 @@
       enabledArg: "alipan_enabled",
       envArg: "alipan_env",
       defaultEnv: "ALIPAN_REFRESH_TOKEN",
-      responseMatch: /^https:\/\/auth\.(?:alipan|aliyundrive)\.com\/v2\/account\/token\/?(?:\?|$)/i
+      responseMatch: /^https:\/\/(?:auth|api)\.(?:alipan|aliyundrive)\.com\/(?:v2\/account\/token|token\/refresh)\/?(?:\?|$)/i
     },
     cloud189: {
       id: "cloud189",
@@ -73,7 +75,8 @@
       enabledArg: "netease_enabled",
       envArg: "netease_env",
       defaultEnv: "NETEASE_COOKIE",
-      responseMatch: /^https:\/\/music\.163\.com\/weapi\/nuser\/account\/get\/?(?:\?|$)/i
+      match: /^https:\/\/(?:y\.)?music\.163\.com\/(?:(?:discover|my|m)?\/?(?:\?|$)|(?:weapi\/(?:w\/)?nuser\/account\/get|api\/nuser\/account\/get|weapi\/user\/))/i,
+      validateUrl: "https://music.163.com/api/nuser/account/get"
     },
     sf: {
       id: "sf",
@@ -807,18 +810,6 @@
         rawValue = skResp.data.content.trim();
         if (!rawValue || rawValue.length < 12 || /[\s\r\n\x00]/.test(rawValue)) return;
         fingerprint = sha256(rawValue);
-      } else if (platform.id === "netease") {
-        if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
-        var neResp;
-        try { neResp = JSON.parse(ctx.response.body); } catch (_) { return; }
-        if (!neResp || neResp.code !== 200 || !neResp.account || !neResp.profile) return;
-        var neRawCookie = header(ctx.request.headers, "cookie");
-        if (!neRawCookie) return;
-        var neMap = parseCookieMap(neRawCookie, ["MUSIC_U"]);
-        if (!neMap.MUSIC_U) return;
-        rawValue = neMap.__csrf ? ("MUSIC_U=" + neMap.MUSIC_U + "; __csrf=" + neMap.__csrf) : ("MUSIC_U=" + neMap.MUSIC_U);
-        accountIdentity = neResp.account.id ? "uid:" + String(neResp.account.id) : neMap.MUSIC_U;
-        fingerprint = sha256("MUSIC_U=" + neMap.MUSIC_U);
       } else if (platform.id === "sf") {
         if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
         var sfResp;
@@ -838,6 +829,7 @@
           quark: ["__pus", "__puus"],
           jd: ["pt_key", "pt_pin"],
           cloud189: ["COOKIE_LOGIN_USER"],
+          netease: ["MUSIC_U"],
           bilibili: ["SESSDATA", "bili_jct"],
           tieba: ["BDUSS"],
           v2ex: ["A2"]
@@ -847,9 +839,13 @@
           if (!map[reqKeys[rIdx]]) return;
         }
         extraMeta.cookieMap = map;
-        rawValue = platform.id === "jd"
-          ? ("pt_key=" + map.pt_key + "; pt_pin=" + map.pt_pin + ";")
-          : formatCookie(map);
+        if (platform.id === "jd") {
+          rawValue = "pt_key=" + map.pt_key + "; pt_pin=" + map.pt_pin + ";";
+        } else if (platform.id === "netease") {
+          rawValue = map.__csrf ? ("MUSIC_U=" + map.MUSIC_U + "; __csrf=" + map.__csrf) : ("MUSIC_U=" + map.MUSIC_U);
+        } else {
+          rawValue = formatCookie(map);
+        }
         fingerprint = sha256(reqKeys.map(function (k) { return k + "=" + map[k]; }).join("\n"));
       }
 
@@ -869,7 +865,7 @@
 
       if (platform.id === "quark") {
         var qRes = await requestJson("夸克", "get", platform.validateUrl, {
-          Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_MOBILE
+          Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_DESKTOP
         }, undefined, alive);
         var g = qRes.data;
         if (!g || g.code !== 0 || g.status !== 200 || !g.data || !g.data.cap_sign || typeof g.data.cap_sign.sign_daily !== "boolean") {
@@ -891,10 +887,20 @@
         }
         accountIdentity = extractThermoIdentity(extraMeta.thermoReply, rawValue);
       } else if (platform.id === "jd") {
-        var jRes = await requestJson("京东", "get", platform.validateUrl, {
-          Cookie: rawValue, Accept: "application/json", Referer: "https://home.m.jd.com/", "User-Agent": UA_MOBILE
-        }, undefined, alive);
-        if (!jRes.data || String(jRes.data.retcode) !== "0") {
+        var jdOk = false;
+        try {
+          var jRes = await requestJson("京东", "get", platform.validateUrl, {
+            Cookie: rawValue, Accept: "application/json", Referer: "https://home.m.jd.com/", "User-Agent": UA_MOBILE
+          }, undefined, alive);
+          jdOk = Boolean(jRes.data && String(jRes.data.retcode) === "0");
+        } catch (_) {}
+        if (!jdOk && platform.fallbackValidateUrl) {
+          var jFb = await requestJson("京东", "get", platform.fallbackValidateUrl, {
+            Cookie: rawValue, Accept: "application/json", Referer: "https://wqs.jd.com/", "User-Agent": UA_MOBILE
+          }, undefined, alive);
+          jdOk = Boolean(jFb.data && String(jFb.data.retcode) === "0");
+        }
+        if (!jdOk) {
           fail("京东凭据验证失败，请重新登录 m.jd.com");
         }
         accountIdentity = "pin:" + extraMeta.cookieMap.pt_pin;
@@ -906,6 +912,14 @@
           fail("天翼云盘登录态验证失败，请重新登录网页版");
         }
         accountIdentity = cRes.data.loginName ? "user:" + String(cRes.data.loginName) : extraMeta.cookieMap.COOKIE_LOGIN_USER;
+      } else if (platform.id === "netease") {
+        var neRes = await requestJson("网易云音乐", "post", platform.validateUrl, {
+          Cookie: rawValue, Accept: "application/json", Referer: "https://music.163.com/", "User-Agent": UA_DESKTOP
+        }, "", alive);
+        if (!neRes.data || neRes.data.code !== 200 || !neRes.data.account || !neRes.data.profile) {
+          fail("网易云音乐登录态验证失败，请重新登录网页版");
+        }
+        accountIdentity = neRes.data.account.id ? "uid:" + String(neRes.data.account.id) : extraMeta.cookieMap.MUSIC_U;
       } else if (platform.id === "skland") {
         var sRes = await requestJson("森空岛", "post", platform.validateUrl, {
           "Content-Type": "application/json", Accept: "application/json", "User-Agent": UA_MOBILE

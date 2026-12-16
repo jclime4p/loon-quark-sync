@@ -1,6 +1,7 @@
 /* Run on Arcadia with Node.js >= 18. No npm dependencies. */
 "use strict";
 const NAV_URL = "https://api.bilibili.com/x/web-interface/nav";
+const REWARD_URL = "https://api.bilibili.com/x/member/web/exp/reward";
 const LIVE_INFO_URL = "https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/WebGetSignInfo";
 const LIVE_SIGN_URL = "https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/DoSign";
 const MANGA_INFO_URL = "https://manga.bilibili.com/twirp/activity.v1.Activity/GetClockInInfo";
@@ -35,7 +36,7 @@ function credential(raw, envName = "BILIBILI_COOKIE") {
 
 function parseCliArgs(argv, env = process.env) {
   let checkOnly = false;
-  let live = true;
+  let live = false;
   let manga = true;
   let json = false;
   let help = false;
@@ -46,6 +47,7 @@ function parseCliArgs(argv, env = process.env) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--check") checkOnly = true;
+    else if (arg === "--live") live = true;
     else if (arg === "--no-live") live = false;
     else if (arg === "--no-manga") manga = false;
     else if (arg === "--json") json = true;
@@ -60,14 +62,13 @@ function parseCliArgs(argv, env = process.env) {
     }
   }
   if (!ENV_NAME_RE.test(envName)) throw new Error("环境变量名不合法，仅允许字母、数字和下划线");
-  if (!live && !manga && !checkOnly) throw new Error("不能同时禁用直播与漫画签到");
   return { checkOnly, live, manga, json, help, envName };
 }
 
-async function checkin({ cookie, checkOnly = false, live = true, manga = true, fetchImpl = globalThis.fetch, timeoutMs = 15000, envName = "BILIBILI_COOKIE" }) {
+async function checkin({ cookie, checkOnly = false, live = false, manga = true, fetchImpl = globalThis.fetch, timeoutMs = 15000, envName = "BILIBILI_COOKIE" }) {
   const cookieHeader = credential(cookie, envName);
 
-  async function callJson(url, { method = "GET", referer = "https://www.bilibili.com/", body } = {}) {
+  async function callJson(url, { method = "GET", referer = "https://www.bilibili.com/", origin, body, allowStatus = [] } = {}) {
     let response;
     try {
       const headers = {
@@ -76,6 +77,7 @@ async function checkin({ cookie, checkOnly = false, live = true, manga = true, f
         Referer: referer,
         "User-Agent": UA
       };
+      if (origin) headers.Origin = origin;
       if (body !== undefined) headers["Content-Type"] = "application/json";
       response = await fetchImpl(url, {
         method,
@@ -91,8 +93,8 @@ async function checkin({ cookie, checkOnly = false, live = true, manga = true, f
       throw new Error("B 站请求失败：检查网络、TLS 或接口是否重定向");
     }
 
-    if (!response.ok) {
-      const status = Number(response.status) || 0;
+    const status = Number(response.status) || 0;
+    if (!response.ok && !allowStatus.includes(status)) {
       if (status === 412) throw new Error("B 站触发风控拦截（HTTP 412），停止执行，请稍后再试");
       if (status === 401 || status === 403) throw new Error(`B 站鉴权失败（HTTP ${status}），请重新获取 Cookie`);
       if (status === 429) throw new Error("B 站请求过于频繁（HTTP 429），请稍后再试");
@@ -114,11 +116,19 @@ async function checkin({ cookie, checkOnly = false, live = true, manga = true, f
     vip: nav.data.vipStatus === 1
   };
 
+  let dailyLogin = null;
+  try {
+    const reward = await callJson(REWARD_URL);
+    if (reward && reward.code === 0 && reward.data && typeof reward.data.login === "boolean") {
+      dailyLogin = reward.data.login;
+    }
+  } catch (_) {}
+
   let liveResult = null;
   if (live) {
     const info = await callJson(LIVE_INFO_URL, { referer: "https://live.bilibili.com/" });
     if (!info || info.code !== 0 || !info.data || typeof info.data.status !== "number") {
-      throw new Error("B 站直播签到状态查询失败");
+      throw new Error("B 站直播签到状态查询失败（官方直播签到接口可能已下线，建议移除 --live）");
     }
     const already = info.data.status === 1;
     if (checkOnly) {
@@ -155,6 +165,7 @@ async function checkin({ cookie, checkOnly = false, live = true, manga = true, f
     const info = await callJson(MANGA_INFO_URL, {
       method: "POST",
       referer: "https://manga.bilibili.com/",
+      origin: "https://manga.bilibili.com",
       body: {}
     });
     if (!info || info.code !== 0 || !info.data || typeof info.data.status !== "number") {
@@ -177,12 +188,14 @@ async function checkin({ cookie, checkOnly = false, live = true, manga = true, f
       const sign = await callJson(MANGA_SIGN_URL, {
         method: "POST",
         referer: "https://manga.bilibili.com/",
-        body: { platform: "android" }
+        origin: "https://manga.bilibili.com",
+        body: { platform: "android" },
+        allowStatus: [400]
       });
       if (!sign || sign.code !== 0) {
-        const isDuplicate = sign && sign.code === "invalid_argument";
+        const isDuplicate = Boolean(sign && (sign.code === "invalid_argument" || /duplicate/i.test(String(sign.msg || ""))));
         if (!isDuplicate) {
-          const codeInfo = typeof sign?.code === "number" ? `（code=${sign.code}）` : "";
+          const codeInfo = sign && (typeof sign.code === "number" || typeof sign.code === "string") ? `（code=${sign.code}）` : "";
           throw new Error(`B 站漫画签到失败${codeInfo}`);
         }
         mangaResult = {
@@ -203,9 +216,9 @@ async function checkin({ cookie, checkOnly = false, live = true, manga = true, f
   const states = [liveResult, mangaResult].filter(Boolean).map(x => x.state);
   const overallState = checkOnly
     ? "checked"
-    : (states.includes("signed") ? "signed" : "already-signed");
+    : (states.includes("signed") ? "signed" : (states.length ? "already-signed" : "signed"));
 
-  return { state: overallState, account, live: liveResult, manga: mangaResult };
+  return { state: overallState, account, dailyLogin, live: liveResult, manga: mangaResult };
 }
 
 function formatSummaryLine(result) {
@@ -215,6 +228,7 @@ function formatSummaryLine(result) {
   if (result.account.coins !== null) meta.push("硬币 " + result.account.coins);
   if (result.account.vip) meta.push("大会员");
   parts.push("B 站账号有效" + (meta.length ? `（${meta.join(" / ")}）` : ""));
+  if (result.dailyLogin === true) parts.push("主站每日登录 +5 经验");
 
   if (result.live) {
     const label = result.live.state === "checked"
@@ -236,7 +250,7 @@ function formatSummaryLine(result) {
   return parts.join("；");
 }
 
-const USAGE = "用法：node scripts/bilibili-checkin.cjs [--check] [--no-live] [--no-manga] [--env 变量名] [--json]";
+const USAGE = "用法：node scripts/bilibili-checkin.cjs [--check] [--live] [--no-manga] [--env 变量名] [--json]";
 
 module.exports = { checkin, credential, parseCliArgs, formatSummaryLine };
 

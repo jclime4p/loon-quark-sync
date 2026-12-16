@@ -81,31 +81,42 @@ test("alipan: rejects multi-account / invalid tokens before network", async () =
 });
 
 // --- Bilibili ---
-test("bilibili: checks nav, signs both live and manga when unsigned, and formats summary", async () => {
+test("bilibili: checks nav, verifies daily login and signs manga by default (handles HTTP 400 duplicate), supports opt-in live", async () => {
   const f = mockJsonFetch([
     { json: { code: 0, data: { isLogin: true, level_info: { current_level: 6 }, money: 123, vipStatus: 1 } } },
-    { json: { code: 0, data: { status: 0, hadSignDays: 4, allDays: 30 } } },
-    { json: { code: 0, data: { hadSignDays: 5, allDays: 30 } } },
+    { json: { code: 0, data: { login: true } } },
     { json: { code: 0, data: { status: 0, day_count: 10 } } },
     { json: { code: 0, data: {} } }
   ]);
   const res = await bilibili.checkin({ cookie: "SESSDATA=fake; bili_jct=csrf", fetchImpl: f.fetchImpl });
   assert.equal(res.state, "signed");
-  assert.equal(res.live.state, "signed");
+  assert.equal(res.dailyLogin, true);
+  assert.equal(res.live, null);
   assert.equal(res.manga.state, "signed");
   assert.equal(res.manga.dayCount, 11);
-  assert.equal(f.calls.length, 5);
+  assert.equal(f.calls.length, 4);
   const line = bilibili.formatSummaryLine(res);
   assert.match(line, /LV6/);
   assert.match(line, /大会员/);
-  assert.match(line, /直播：签到成功 5\/30/);
+  assert.match(line, /主站每日登录 \+5 经验/);
   assert.match(line, /漫画：签到成功 累计 11 天/);
+
+  // Duplicate ClockIn returning HTTP 400 invalid_argument is treated as already-signed
+  const fDup = mockJsonFetch([
+    { json: { code: 0, data: { isLogin: true, level_info: { current_level: 6 }, money: 123, vipStatus: 0 } } },
+    { json: { code: 0, data: { login: true } } },
+    { json: { code: 0, data: { status: 0, day_count: 10 } } },
+    { status: 400, json: { code: "invalid_argument", msg: "clockin is duplicate" } }
+  ]);
+  const resDup = await bilibili.checkin({ cookie: "SESSDATA=fake; bili_jct=csrf", fetchImpl: fDup.fetchImpl });
+  assert.equal(resDup.state, "already-signed");
+  assert.equal(resDup.manga.state, "already-signed");
 });
 
 test("bilibili: check-only and HTTP 412 risk control behave safely", async () => {
   const f = mockJsonFetch([
     { json: { code: 0, data: { isLogin: true, level_info: { current_level: 5 }, money: 50, vipStatus: 0 } } },
-    { json: { code: 0, data: { status: 1, hadSignDays: 1, allDays: 30 } } },
+    { json: { code: 0, data: { login: true } } },
     { json: { code: 0, data: { status: 1, day_count: 2 } } }
   ]);
   const res = await bilibili.checkin({ cookie: "SESSDATA=a; bili_jct=b", checkOnly: true, fetchImpl: f.fetchImpl });

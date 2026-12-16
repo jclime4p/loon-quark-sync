@@ -305,10 +305,16 @@ test("captures and syncs all 6 newly added platforms (JD, Alipan, Cloud189, NetE
     },
     httpOverride: (method, request) => {
       if (request.url === sync.PLATFORMS.jd.validateUrl) {
-        return { status: 200, headers: {}, body: JSON.stringify({ retcode: "0", data: {} }) };
+        return { status: 200, headers: {}, body: JSON.stringify({ retcode: "1001" }) };
+      }
+      if (request.url === sync.PLATFORMS.jd.fallbackValidateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ retcode: 0, base: {} }) };
       }
       if (request.url.startsWith(sync.PLATFORMS.cloud189.validateUrl)) {
         return { status: 200, headers: {}, body: JSON.stringify({ sessionKey: "sk-ok", loginName: "u189" }) };
+      }
+      if (request.url === sync.PLATFORMS.netease.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 200, account: { id: 99 }, profile: { nickname: "n" } }) };
       }
       if (request.url === sync.PLATFORMS.skland.validateUrl) {
         return { status: 200, headers: {}, body: JSON.stringify({ status: 0, data: { code: "c1", uid: "hg1" } }) };
@@ -319,14 +325,14 @@ test("captures and syncs all 6 newly added platforms (JD, Alipan, Cloud189, NetE
   // Clear explicit envs so auto-binding and JD bare-env logic run!
   for (const k of ["quark_env", "thermo_env", "bilibili_env", "tieba_env", "v2ex_env"]) delete f.ctx.args[k];
 
-  // 1) JD uses bare JD_COOKIE when unoccupied, then a different pt_pin on another phone auto-suffixes instead of clobbering!
-  f.ctx.request = { url: "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion", headers: { Cookie: "pt_key=jdkey1; pt_pin=jdpin1; other=1" } };
+  // 1) JD uses bare JD_COOKIE when unoccupied (matches home.m.jd.com & falls back to wq.jd.com validation)
+  f.ctx.request = { url: "https://home.m.jd.com/myJd/newhome.action?sceneval=2", headers: { Cookie: "pt_key=jdkey1; pt_pin=jdpin1; other=1" } };
   f.ctx.response = null;
   await sync.run(f.ctx);
   assert.equal(f.envs.get("JD_COOKIE").value, "pt_key=jdkey1; pt_pin=jdpin1;");
 
-  // 2) Alipan response capture
-  f.ctx.request = { url: "https://auth.alipan.com/v2/account/token", headers: {} };
+  // 2) Alipan response capture (also supports api.alipan.com/token/refresh)
+  f.ctx.request = { url: "https://api.alipan.com/token/refresh", headers: {} };
   f.ctx.response = { status: 200, body: JSON.stringify({ access_token: "acc", refresh_token: "ali_refresh_token_123456", user_id: "ali_u1" }) };
   await sync.run(f.ctx);
   assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("ALIPAN_REFRESH_TOKEN_") && v.value === "ali_refresh_token_123456"));
@@ -337,9 +343,9 @@ test("captures and syncs all 6 newly added platforms (JD, Alipan, Cloud189, NetE
   await sync.run(f.ctx);
   assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("CLOUD189_COOKIE_") && v.value.includes("COOKIE_LOGIN_USER=c189_tok")));
 
-  // 4) NetEase response capture
-  f.ctx.request = { url: "https://music.163.com/weapi/nuser/account/get", headers: { Cookie: "MUSIC_U=ne_tok_123; __csrf=c1; extra=x" } };
-  f.ctx.response = { status: 200, body: JSON.stringify({ code: 200, account: { id: 99 }, profile: { nickname: "n" } }) };
+  // 4) NetEase request capture (works on mobile y.music.163.com/m/ without desktop mode)
+  f.ctx.request = { url: "https://y.music.163.com/m/?from=web", headers: { Cookie: "MUSIC_U=ne_tok_123; __csrf=c1; extra=x" } };
+  f.ctx.response = null;
   await sync.run(f.ctx);
   assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("NETEASE_COOKIE_") && v.value === "MUSIC_U=ne_tok_123; __csrf=c1"));
 
