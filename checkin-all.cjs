@@ -268,6 +268,33 @@ async function sendNotifications(report, { env = process.env, notifyAlways = fal
   return { sent, errors };
 }
 
+function discoverEnvSlots(env, baseName) {
+  if (!env) return [];
+  const keys = [];
+  if (typeof env[baseName] === "string" && env[baseName].trim()) {
+    keys.push(baseName);
+  }
+  const prefix = baseName + "_";
+  const extra = Object.keys(env)
+    .filter(k => k.startsWith(prefix) && ENV_NAME_RE.test(k) && typeof env[k] === "string" && env[k].trim())
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  keys.push(...extra);
+
+  const seenValues = new Set();
+  const slots = [];
+  for (const key of keys) {
+    const val = env[key].trim();
+    if (seenValues.has(val)) continue;
+    seenValues.add(val);
+    slots.push({ envName: key, secret: env[key] });
+  }
+  return slots;
+}
+
+function isAnyEnvConfigured(env, baseName) {
+  return discoverEnvSlots(env, baseName).length > 0;
+}
+
 async function runAll({
   env = process.env,
   checkOnly = false,
@@ -291,10 +318,9 @@ async function runAll({
       continue;
     }
 
-    const secret = env ? env[envName] : undefined;
-    const configured = typeof provider.isConfigured === "function"
-      ? provider.isConfigured(env, envName)
-      : (typeof secret === "string" && secret.trim() !== "");
+    const customMulti = typeof provider.isConfigured === "function";
+    const slots = customMulti ? [] : discoverEnvSlots(env, envName);
+    const configured = customMulti ? provider.isConfigured(env, envName) : slots.length > 0;
 
     if (!configured) {
       if (only && only.has(provider.id)) {
@@ -320,25 +346,55 @@ async function runAll({
     if (ranCount > 0 && delayMs > 0) await sleepImpl(delayMs);
     ranCount++;
 
-    try {
-      const detail = await provider.run({ env, secret, checkOnly, fetchImpl, sleepImpl, envName });
-      results.push({
-        id: provider.id,
-        name: provider.name,
-        envName,
-        status: "ok",
-        message: provider.format(detail),
-        detail
-      });
-    } catch (error) {
-      results.push({
-        id: provider.id,
-        name: provider.name,
-        envName,
-        status: "failed",
-        message: error && error.message ? error.message : "未知错误"
-      });
+    if (customMulti || slots.length === 1) {
+      const targetEnv = customMulti ? envName : slots[0].envName;
+      const secret = customMulti ? (env ? env[envName] : undefined) : slots[0].secret;
+      try {
+        const detail = await provider.run({ env, secret, checkOnly, fetchImpl, sleepImpl, envName: targetEnv });
+        results.push({
+          id: provider.id,
+          name: provider.name,
+          envName: targetEnv,
+          status: "ok",
+          message: provider.format(detail),
+          detail
+        });
+      } catch (error) {
+        results.push({
+          id: provider.id,
+          name: provider.name,
+          envName: targetEnv,
+          status: "failed",
+          message: error && error.message ? error.message : "未知错误"
+        });
+      }
+      continue;
     }
+
+    // Multiple suffixed accounts for this platform (e.g. QUARK_COOKIE_A1B2C3 + QUARK_COOKIE_D4E5F6).
+    const subResults = [];
+    for (let i = 0; i < slots.length; i++) {
+      if (i > 0 && delayMs > 0) await sleepImpl(delayMs);
+      const slot = slots[i];
+      try {
+        const detail = await provider.run({ env, secret: slot.secret, checkOnly, fetchImpl, sleepImpl, envName: slot.envName });
+        subResults.push({ envName: slot.envName, status: "ok", message: provider.format(detail), detail });
+      } catch (error) {
+        subResults.push({ envName: slot.envName, status: "failed", message: error && error.message ? error.message : "未知错误" });
+      }
+    }
+    const subOk = subResults.filter(s => s.status === "ok").length;
+    const subFail = subResults.length - subOk;
+    const summaryText = `多账号（成功 ${subOk}/${subResults.length}）；` +
+      subResults.map(s => `${s.envName}[${s.status === "ok" ? "OK" : "FAIL"}]: ${s.message}`).join(" | ");
+    results.push({
+      id: provider.id,
+      name: provider.name,
+      envName,
+      status: subFail > 0 ? "failed" : "ok",
+      message: summaryText,
+      accounts: subResults
+    });
   }
 
   const okCount = results.filter(r => r.status === "ok").length;
@@ -372,7 +428,7 @@ const USAGE = [
   "可选通知变量：BARK_URL、ARCADIA_NOTIFY_TOKEN、TG_BOT_TOKEN+TG_CHAT_ID、NOTIFY_WEBHOOK_URL（默认仅失败时通知，NOTIFY_ON_SUCCESS=true 可每日通知）"
 ].join("\n");
 
-module.exports = { PROVIDERS, parseCliArgs, runAll, formatReport, sendNotifications, buildNotificationPayload };
+module.exports = { PROVIDERS, parseCliArgs, runAll, formatReport, sendNotifications, buildNotificationPayload, discoverEnvSlots };
 
 if (require.main === module) {
   let options;

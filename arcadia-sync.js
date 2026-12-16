@@ -3,6 +3,7 @@
   "use strict";
   var OWNER = "loon-arcadia-sync:v1";
   var ACCEPTED_OWNERS = [OWNER, "loon-quark-sync:v1", "loon-thermo-sync:v1"];
+  var DEVICE_ID_KEY = "loon-arcadia-sync:v1:device-id";
   var REPO_URL = "https://github.com/jclime4p/loon-quark-sync.git";
   var REPO_DIR = "/arcadia/scripts/loon-quark-sync";
   var CRON_TAG = "loon-arcadia-sync";
@@ -144,6 +145,27 @@
     return h.map(function (x) { return ("00000000" + (x >>> 0).toString(16)).slice(-8); }).join("");
   }
 
+  function normalizeDeviceSuffix(rawTag) {
+    if (typeof rawTag !== "string" || !rawTag.trim()) return "";
+    var trimmed = rawTag.trim();
+    if (/^[A-Za-z0-9_-]{1,20}$/.test(trimmed)) {
+      return trimmed.replace(/-/g, "_").toUpperCase();
+    }
+    return "D" + sha256(trimmed).slice(0, 6).toUpperCase();
+  }
+
+  function resolveDeviceSuffix(args, readFn, writeFn, nowFn) {
+    var fromTag = normalizeDeviceSuffix(args && args.device_tag);
+    if (fromTag) return fromTag;
+    var stored = "";
+    try { stored = String(readFn(DEVICE_ID_KEY) || "").trim(); } catch (_) {}
+    if (/^[A-Z0-9_]{4,20}$/.test(stored)) return stored;
+    var seed = String(nowFn()) + ":" + String(Math.random()) + ":" + String(Math.random());
+    var generated = sha256(seed).slice(0, 6).toUpperCase();
+    try { writeFn(generated, DEVICE_ID_KEY); } catch (_) {}
+    return generated;
+  }
+
   function parseCookieMap(raw, requiredKeys) {
     if (typeof raw !== "string" || raw.length > 16384 || /[\r\n\x00]/.test(raw)) fail("Cookie 格式不正确");
     var reqSet = {};
@@ -231,7 +253,7 @@
     return name;
   }
 
-  function config(args) {
+  function config(args, deviceSuffix) {
     if (!args || typeof args !== "object") fail("请从插件运行，并填写参数");
     var server = validateHttpsUrl(args.server, "Arcadia 地址");
     var base = /\/api\/open$/.test(server) ? server : server + "/api/open";
@@ -250,11 +272,14 @@
       barkUrl = validateHttpsUrl(args.bark_url, "Bark 推送地址");
     }
 
+    var suffix = deviceSuffix || normalizeDeviceSuffix(args.device_tag) || "";
     var envNames = {};
     var enabledMap = {};
     Object.keys(PLATFORMS).forEach(function (id) {
       var p = PLATFORMS[id];
-      envNames[id] = validateEnvName(args[p.envArg], p.defaultEnv);
+      var explicit = args[p.envArg];
+      var autoDefault = suffix ? (p.defaultEnv + "_" + suffix) : p.defaultEnv;
+      envNames[id] = validateEnvName(explicit, autoDefault);
       enabledMap[id] = parseBool(args[p.enabledArg], false);
     });
 
@@ -266,6 +291,7 @@
       autoSetup: parseBool(args.auto_setup, true),
       checkinCron: checkinCron,
       barkUrl: barkUrl,
+      deviceSuffix: suffix,
       envNames: envNames,
       enabledMap: enabledMap,
       baseKey: "loon-arcadia-sync:v1:" + baseHash,
@@ -313,7 +339,7 @@
     if (matches.length !== 1 || matches[0].category !== "ordinary") fail("目标变量 " + name + " 为复合变量或存在同名项，请使用单账号普通变量");
     var row = matches[0].row;
     if (!Number.isInteger(row.id) || row.id <= 0 || row.group_id !== 0 || typeof row.value !== "string") fail("Arcadia 变量结构不兼容");
-    if (ACCEPTED_OWNERS.indexOf(row.description) === -1) fail("变量 " + name + " 未交由插件管理，请将描述改为 " + OWNER + " 或更换变量名");
+    if (ACCEPTED_OWNERS.indexOf(row.description) === -1) fail("变量 " + name + " 未交由插件管理，请将描述改为 " + OWNER + " 或更换设备标识");
     if (row.enable !== 1) fail("变量 " + name + " 已禁用，请在面板中确认是否启用");
     if (looksMultiAccount(row.value, platformId)) fail("变量 " + name + " 包含多个账号，停止覆盖");
     return row;
@@ -523,7 +549,8 @@
         if (!parseBool(args[matchedPlatform.enabledArg], false)) return;
       }
 
-      cfg = config(args);
+      var deviceSuffix = resolveDeviceSuffix(args, ctx.read, ctx.write, ctx.now);
+      cfg = config(args, deviceSuffix);
 
       if (!isHttpEvent) {
         var action = detectGenericAction(args, ctx.scriptName);
@@ -537,16 +564,16 @@
             cleared++;
           });
           ctx.write(undefined, cfg.baseKey + ":setup");
-          tell("已清除本机 " + cleared + " 个平台的去重与初始化缓存；重新打开对应页面/小程序即可立即同步");
+          tell("已清除本机（槽位 " + cfg.deviceSuffix + "）" + cleared + " 个平台的去重缓存；重新打开对应页面/小程序即可立即同步");
           return;
         }
 
-        // One-tap init & connectivity test!
+        // One-tap init & connectivity test
         var envCheckHeaders = { "api-token": cfg.token, Accept: "application/json" };
         var checkRes = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=" + encodeURIComponent(cfg.envNames.quark), envCheckHeaders);
         unwrap(checkRes.data);
 
-        var summaryParts = ["Arcadia 连接正常"];
+        var summaryParts = ["Arcadia 连接正常", "本机自动槽位：" + cfg.deviceSuffix];
         if (cfg.barkUrl) {
           var barkState = await upsertArcadiaEnv("BARK_URL", cfg.barkUrl, "bark");
           summaryParts.push("Bark 推送" + (barkState === "unchanged" ? "已就绪" : "已同步"));
@@ -615,7 +642,6 @@
         if (!ctx.active() || read(lock).owner !== lease) fail("同步已超时或被另一请求接管");
       }
 
-      // Platform-specific credential validation
       if (platform.id === "quark") {
         var qRes = await requestJson("夸克", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_MOBILE
@@ -709,6 +735,9 @@
       detectPlatform: detectPlatform,
       selectEnv: selectEnv,
       extractCronList: extractCronList,
+      normalizeDeviceSuffix: normalizeDeviceSuffix,
+      resolveDeviceSuffix: resolveDeviceSuffix,
+      DEVICE_ID_KEY: DEVICE_ID_KEY,
       PLATFORMS: PLATFORMS,
       OWNER: OWNER,
       SYNC_REPO_TASK_NAME: SYNC_REPO_TASK_NAME,

@@ -92,6 +92,32 @@ test("checkin-all auto-detects THERMO_TOKEN_* prefix accounts without bare THERM
   assert.match(report.results[0].message, /321/);
 });
 
+test("checkin-all auto-scans multi-phone suffixed slots for all platforms and deduplicates identical credentials", async () => {
+  const seenCookies = [];
+  const report = await runner.runAll({
+    env: {
+      QUARK_COOKIE_A1B2C3: "__pus=p1; __puus=u1",
+      QUARK_COOKIE_D4E5F6: "__pus=p2; __puus=u2",
+      QUARK_COOKIE_DUP: "__pus=p1; __puus=u1"
+    },
+    only: new Set(["quark"]),
+    checkOnly: true,
+    delayMs: 0,
+    fetchImpl: async (url, opts) => {
+      seenCookies.push(opts.headers.Cookie);
+      if (opts.headers.Cookie.includes("__pus=p2")) {
+        return { ok: true, status: 200, headers: { getSetCookie: () => [] }, json: async () => ({ status: 401, code: 31001 }) };
+      }
+      return { ok: true, status: 200, headers: { getSetCookie: () => [] }, json: async () => ({ status: 200, code: 0, data: { cap_sign: { sign_daily: true } } }) };
+    }
+  });
+  // Deduplicated 3 env vars into 2 unique credentials!
+  assert.equal(seenCookies.length, 2);
+  assert.equal(report.failedCount, 1);
+  assert.match(report.results[0].message, /QUARK_COOKIE_A1B2C3\[OK\]/);
+  assert.match(report.results[0].message, /QUARK_COOKIE_D4E5F6\[FAIL\]/);
+});
+
 test("sendNotifications notifies only on failure by default, supports Bark/Arcadia/Telegram/Webhook and blocks external HTTP", async () => {
   const calls = [];
   const fetchImpl = async (url, opts) => {

@@ -174,6 +174,39 @@ test("captures and syncs all 5 platforms with single Arcadia config, seamlessly 
   }
 });
 
+test("auto-assigns distinct persistent per-phone env slots without manual env names, and respects optional device_tag", async () => {
+  const argsNoEnv = {
+    server: BASE_ARGS.server,
+    token: BASE_ARGS.token,
+    auto_setup: false,
+    notify: true,
+    cooldown: 60,
+    thermo_enabled: true
+  };
+
+  // Phone A (blank device_tag) -> auto-generates persistent 6-char suffix.
+  const storeA = new Map();
+  const fA = fixture({
+    store: storeA,
+    args: { ...argsNoEnv, quark_env: undefined, thermo_env: undefined, bilibili_env: undefined, tieba_env: undefined, v2ex_env: undefined },
+    request: { url: "https://cmdebook.thermofisher.com.cn/weixin/app/list", headers: { Authorization: "Bearer phoneA-tok" } }
+  });
+  await sync.run(fA.ctx);
+  const idA = storeA.get(sync.DEVICE_ID_KEY);
+  assert.match(idA, /^[A-F0-9]{6}$/);
+  assert.equal(fA.envs.get("THERMO_TOKEN_" + idA).value, "Bearer phoneA-tok");
+
+  // Resetting dedupe cache preserves Phone A's device ID so it keeps its slot!
+  fA.ctx.request = null;
+  fA.ctx.scriptName = "Arcadia：清除本机全部去重记录";
+  await sync.run(fA.ctx);
+  assert.equal(storeA.get(sync.DEVICE_ID_KEY), idA);
+
+  // Phone B with optional Chinese or ASCII device_tag gets its own deterministic suffix!
+  assert.equal(sync.normalizeDeviceSuffix("iphone-2"), "IPHONE_2");
+  assert.match(sync.normalizeDeviceSuffix("老婆手机"), /^D[A-F0-9]{6}$/);
+});
+
 test("disabled platform performs zero network calls and reset clears all platform caches", async () => {
   const f = fixture({
     args: { quark_enabled: false },
@@ -190,5 +223,5 @@ test("disabled platform performs zero network calls and reset clears all platfor
   await sync.run(f.ctx);
   assert.equal(f.store.has(cfg.slotKey("QUARK_COOKIE")), false);
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
-  assert.match(f.notifications[0], /已清除本机 5 个平台/);
+  assert.match(f.notifications[0], /已清除本机（槽位 [A-F0-9]{6}）5 个平台/);
 });
