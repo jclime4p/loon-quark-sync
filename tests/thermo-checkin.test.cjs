@@ -153,6 +153,26 @@ test("daily limit and zero-point responses stop that scene without marking ID pe
   assert.equal(res.accounts[0].status, "ok");
 });
 
+test("already-signed account with scene 1 business notice reports OK instead of false FAIL", async () => {
+  const res = await thermo.checkin({
+    env: { THERMO_TOKEN: "Bearer tok-done" },
+    delayMs: 0,
+    accountDelayMs: 0,
+    stateFile: null,
+    fetchImpl: async url => {
+      if (url.endsWith("/weixin/member")) return { status: 200, text: async () => JSON.stringify({ code: 200, data: { integral: 17397 } }) };
+      if (url.includes("/list")) return { status: 200, text: async () => '{"data":[{"id":101,"cate":1}]}' };
+      const scene = Number(new URL(url).searchParams.get("sceneId"));
+      if (scene === 1) return { status: 200, text: async () => JSON.stringify({ code: 500, msg: "参数错误" }) };
+      return { status: 200, text: async () => JSON.stringify({ code: 200, data: 0 }) };
+    }
+  });
+  assert.equal(res.failedCount, 0);
+  assert.equal(res.okCount, 1);
+  assert.equal(res.accounts[0].status, "ok");
+  assert.equal(res.accounts[0].state, "already-signed");
+});
+
 test("CLI parser validates flags and disables prefix scan when --env is explicitly specified", () => {
   assert.equal(thermo.parseCliArgs([], {}).scanPrefix, true);
   assert.equal(thermo.parseCliArgs(["--no-scan"], {}).scanPrefix, false);

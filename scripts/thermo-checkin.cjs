@@ -141,7 +141,7 @@ function loginRejected(j, status) {
 function resultKind(j, status) {
   const msg = String(j?.msg || j?.message || "");
   if (loginRejected(j, status)) return "auth";
-  if (/上限|封顶|已超过.*(次数|积分)|(?:次数|积分).*(?:已满|用完)|(?:今日|当天|当日|每日).*(?:最多|最高|已完成)/.test(msg)) return "limit";
+  if (/上限|封顶|已超过.*(次数|积分)|(?:次数|积分).*(?:已满|用完)|(?:今日|当天|当日|每日).*(?:最多|最高|已完成|已领取|已获得|已签到|已发放)|请勿重复签到/.test(msg)) return "limit";
   if (/已(?:经)?(?:被)?(?:浏览|查看|阅读|收藏|分享)|重复.*(?:浏览|查看|阅读|收藏|分享)|(?:浏览|查看|阅读|收藏|分享).*(?:过了|过该|过此|已存在)|already.*(?:view|read|collect|favorit|share)/i.test(msg)) return "duplicate";
   if (Number(status) >= 400) return "error";
   if (Number(j?.code) === 200 && Number(j?.data) > 0) return "success";
@@ -440,6 +440,8 @@ async function checkin({
     let okTasks = 0;
     let failedTasks = 0;
     let skippedTasks = 0;
+    let completedOrCappedScenes = 0;
+    const errorBriefs = [];
     let authFailed = false;
     let hasRequested = false;
 
@@ -484,6 +486,7 @@ async function checkin({
         }
         if (res.errorKind) {
           failedTasks++;
+          errorBriefs.push(`场景${task.sceneId}:${res.errorKind}`);
           doneTask = true;
           break;
         }
@@ -492,6 +495,7 @@ async function checkin({
         try { payload = JSON.parse(res.text); } catch (_) {}
         if (!payload || typeof payload !== "object") {
           failedTasks++;
+          errorBriefs.push(`场景${task.sceneId}:HTTP${res.status}`);
           doneTask = true;
           break;
         }
@@ -508,10 +512,18 @@ async function checkin({
         } else if (kind === "auth") {
           authFailed = true;
         } else if (kind === "limit" || kind === "zero") {
+          completedOrCappedScenes++;
+          stoppedScenes.add(task.sceneId);
+          doneTask = true;
+        } else if (task.sceneId === 1 && res.status >= 200 && res.status < 300) {
+          // Scene 1 (login reward) is auto-granted on login; a non-auth business notice is not a failure.
+          completedOrCappedScenes++;
           stoppedScenes.add(task.sceneId);
           doneTask = true;
         } else {
           failedTasks++;
+          const codeTag = payload.code !== undefined ? `code=${payload.code}` : `HTTP${res.status}`;
+          errorBriefs.push(`场景${task.sceneId}(${codeTag})`);
           doneTask = true;
         }
       }
@@ -536,8 +548,9 @@ async function checkin({
 
     const after = await fetchMember(headers);
     const finalIntegral = after.kind === "ok" ? after.integral : before.integral;
-    const allFailed = failedTasks > 0 && okTasks === 0;
+    const allFailed = failedTasks > 0 && okTasks === 0 && completedOrCappedScenes === 0;
     const stateLabel = allFailed ? "failed" : (gained > 0 ? "signed" : "already-signed");
+    const errNote = errorBriefs.length ? `，异常：${errorBriefs.slice(0, 3).join("/")}` : "";
 
     accountResults.push({
       label: account.label,
@@ -550,7 +563,7 @@ async function checkin({
       failedTasks,
       skippedTasks,
       integral: finalIntegral,
-      message: `本次 +${gained} 分（加分 ${okTasks}/${tasks.length}，失败 ${failedTasks}，跳过 ${skippedTasks}），当前积分 ${finalIntegral}`
+      message: `本次 +${gained} 分（加分 ${okTasks}/${tasks.length}，失败 ${failedTasks}，跳过 ${skippedTasks}${errNote}），当前积分 ${finalIntegral}`
     });
   }
 
