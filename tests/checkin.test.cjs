@@ -68,7 +68,7 @@ test("signs once, carries rotated session cookie, verifies status and formats su
 test("failed login, HTTP errors, timeout and malformed state cannot trigger sign or leak secrets", async () => {
   for (const item of [
     { body: { status: 401, code: 31001, message: "secret" }, expected: /code=31001/ },
-    { body: { status: 200, code: 0, data: {} }, expected: /状态结构已变更/ },
+    { body: { status: 200, code: 0, data: {} }, expected: /未返回签到字段|状态结构已变更/ },
     { httpStatus: 401, expected: /鉴权失败（HTTP 401）/ },
     { httpStatus: 429, expected: /过于频繁（HTTP 429）/ },
     { throwError: Object.assign(new Error("timed out secret"), { name: "TimeoutError" }), expected: /请求超时/ }
@@ -116,4 +116,26 @@ test("CLI argument parser supports --check, --env, QUARK_ENV_NAME, --json and re
   assert.throws(() => parseCliArgs(["--unknown"], {}), /未知参数/);
   assert.throws(() => parseCliArgs(["--env"], {}), /缺少环境变量名/);
   assert.throws(() => parseCliArgs(["--env", "BAD-NAME"], {}), /不合法/);
+});
+
+test("supports Quark mobile App kps/sign/vcode params and full URL credentials", async () => {
+  const f = mock([
+    { cap_sign: { sign_daily: false, sign_progress: 1, sign_target: 7 }, total_capacity: 100, use_capacity: 10, member_type: "VIP" },
+    { sign_daily_reward: 2097152 },
+    { cap_sign: { sign_daily: true, sign_progress: 2, sign_target: 7 }, total_capacity: 100, use_capacity: 10, member_type: "VIP" }
+  ]);
+  const res = await checkin({
+    cookie: "kps=AA+BB==; sign=CC/DD==; vcode=1700000000; pr=UCBrowser; fr=ios",
+    fetchImpl: f.fetchImpl
+  });
+  assert.equal(res.state, "signed");
+  assert.equal(res.rewardBytes, 2097152);
+  assert.match(f.calls[0].url, /kps=AA%2BBB%3D%3D&sign=CC%2FDD%3D%3D&vcode=1700000000/);
+  assert.equal(f.calls[0].headers.Cookie, undefined);
+
+  const parsedUrl = credential("https://drive-m.quark.cn/1/clouddrive/capacity/growth/info?pr=UCBrowser&fr=android&kps=k1&sign=s1&vcode=v1");
+  assert.equal(parsedUrl.get("kps"), "k1");
+  assert.equal(parsedUrl.get("sign"), "s1");
+  assert.equal(parsedUrl.get("vcode"), "v1");
+  assert.throws(() => credential("https://evil.example/info?kps=k1&sign=s1&vcode=v1"), /夸克官方网盘链接/);
 });

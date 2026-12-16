@@ -108,15 +108,13 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 ---
 
 ### 3.1 夸克网盘（`QUARK_COOKIE`）
-- **核心字段**：完整 Cookie（必须包含 `__pus`、`__puus`）
-- **Loon 自动抓取**：
+- **核心字段**：新版移动端 `kps` / `sign` / `vcode`（**2026 推荐**；同时兼容旧版网页 Cookie `__pus` + `__puus`）
+- **Loon 自动抓取（推荐走夸克 App）**：
   1. 开启 `开启夸克采集`。
-  2. 用手机 Safari 访问 <https://pan.quark.cn> 并登录（**必须点浏览器菜单「请求桌面网站」**，否则移动页常跳转 App 或不发 `__puus`）。
-  3. 进入网盘文件列表并刷新（任意进入一个目录即可），命中 `drive-pc/m/h.quark.cn/1/clouddrive/(file/sort|config|member|capacity/growth/info|user/info)` 或 `pan.quark.cn/account/info` 后自动验证并上传。
-- **电脑手动获取**：
-  1. Chrome/Edge 登录 <https://pan.quark.cn>。
-  2. 按 `F12` → **Network（网络）** → 刷新页面 → 搜索 `info` 或 `member`。
-  3. 点开请求，在 **Request Headers（请求标头）** 里复制整行 `Cookie` 填入 Arcadia `QUARK_COOKIE`。
+  2. 打开手机 **夸克 App** → 进入 **「网盘 → 领空间 / 每日签到」** 页面（命中 `drive-m.quark.cn/1/clouddrive/capacity/growth/info` 或 `sign` 时，插件会自动提取 `kps`、`sign`、`vcode`，验证存在 `cap_sign` 后自动同步到 `QUARK_COOKIE_*`）。
+  3. 说明：夸克近年已将大部分账号的网盘容量签到迁移至移动端接口，网页版 `pan.quark.cn` 的接口常常返回 `code=0` 但不含 `cap_sign` 字段（因此优先用 App 签到页抓包）。
+- **手动获取**：
+  - 使用抓包工具抓取夸克 App 进入「领空间/签到」时发往 `drive-m.quark.cn/1/clouddrive/capacity/growth/info` 的完整链接（含 `kps`、`sign`、`vcode`），直接整条粘贴到 Arcadia `QUARK_COOKIE`（或填 `kps=...; sign=...; vcode=...`）即可。
 
 ### 3.2 赛默飞图书馆（`THERMO_TOKEN`）
 - **核心字段**：请求头 `Authorization`（格式为 `Bearer eyJ...`）

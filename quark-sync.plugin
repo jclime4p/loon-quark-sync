@@ -13,7 +13,7 @@ notify = switch,true,type=boolean,tag=同步结果通知
 cooldown = input,60,type=number,tag=尝试间隔（秒）,desc=失败后再次打开页面触发重试；范围 30 至 3600
 
 [Script]
-request if ${url} ~= /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member|config|file\/sort|user\/info))\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with enable=${enabled}, tag="夸克凭据同步", timeout=15
+request if ${url} ~= /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/(?:info|sign)|member|config|file\/sort|user\/info))\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with enable=${enabled}, tag="夸克凭据同步", timeout=15
 generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${server}, ${token}, ${env_name}, ${notify}}) with tag="夸克：测试 Arcadia 连接与状态", timeout=15
 generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/quark-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with tag="夸克：清除去重记录后重新采集", timeout=15
 

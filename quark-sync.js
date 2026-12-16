@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var OWNER = "loon-quark-sync:v1";
-  var MATCH = /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member|config|file\/sort|user\/info))\/?(?:\?|$)/i;
+  var MATCH = /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/(?:info|sign)|member|config|file\/sort|user\/info))\/?(?:\?|$)/i;
   var INFO = "https://drive-m.quark.cn/1/clouddrive/capacity/growth/info?pr=ucpro&fr=pc&uc_param_str=";
   var QUARK_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
   var CONFIG_NOTICE_KEY = "loon-quark-sync:v1:config:notice";

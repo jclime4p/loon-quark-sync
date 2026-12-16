@@ -28,7 +28,7 @@
       enabledArg: "quark_enabled",
       envArg: "quark_env",
       defaultEnv: "QUARK_COOKIE",
-      match: /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member|config|file\/sort|user\/info))\/?(?:\?|$)/i,
+      match: /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m|h)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/(?:info|sign)|member|config|file\/sort|user\/info))\/?(?:\?|$)/i,
       validateUrl: "https://drive-m.quark.cn/1/clouddrive/capacity/growth/info?pr=ucpro&fr=pc&uc_param_str="
     },
     thermo: {
@@ -429,7 +429,7 @@
       var k = part.slice(0, at).trim();
       counts[k] = (counts[k] || 0) + 1;
     });
-    return (counts.__pus > 1) || (counts.__puus > 1) || (counts.pt_key > 1) || (counts.pt_pin > 1) ||
+    return (counts.__pus > 1) || (counts.__puus > 1) || (counts.kps > 1) || (counts.pt_key > 1) || (counts.pt_pin > 1) ||
       (counts.COOKIE_LOGIN_USER > 1) || (counts.MUSIC_U > 1) || (counts.sessionId > 1) ||
       (counts.SESSDATA > 1) || (counts.BDUSS > 1) || (counts.A2 > 1);
   }
@@ -477,6 +477,33 @@
   function extractJdPin(value) {
     var m = /(?:^|;\s*)pt_pin=([^;\r\n]+)/.exec(String(value || ""));
     return m ? m[1].trim() : "";
+  }
+
+  function extractQuarkMobileParams(url, headers) {
+    var out = {};
+    var qIdx = String(url || "").indexOf("?");
+    if (qIdx >= 0) {
+      var qStr = String(url).slice(qIdx + 1).split("#", 1)[0];
+      qStr.split("&").forEach(function (pair) {
+        if (!pair) return;
+        var at = pair.indexOf("=");
+        if (at < 1) return;
+        var k = pair.slice(0, at);
+        var v = pair.slice(at + 1);
+        if (k === "kps" || k === "sign" || k === "vcode" || k === "pr" || k === "fr") {
+          try { v = decodeURIComponent(v); } catch (_) {}
+          v = v.trim();
+          if (v && !/[\r\n\x00;]/.test(v)) out[k] = v;
+        }
+      });
+    }
+    if (!out.kps) out.kps = String(header(headers, "x-u-kps-wg") || "").trim();
+    if (!out.sign) out.sign = String(header(headers, "x-u-sign-wg") || "").trim();
+    if (!out.vcode) out.vcode = String(header(headers, "x-u-vcode") || "").trim();
+    if (out.kps && out.sign && out.vcode) {
+      return out;
+    }
+    return null;
   }
 
   function extractCronList(result) {
@@ -781,9 +808,27 @@
       var rawValue = "";
       var fingerprint = "";
       var accountIdentity = "";
-      var extraMeta = { cookieMap: null, thermoReply: null };
+      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null };
 
-      if (platform.id === "thermo") {
+      if (platform.id === "quark") {
+        var qm = extractQuarkMobileParams(ctx.request.url || "", ctx.request.headers);
+        if (qm) {
+          extraMeta.quarkMobile = qm;
+          var qParts = ["kps=" + qm.kps, "sign=" + qm.sign, "vcode=" + qm.vcode];
+          if (qm.pr && /^[A-Za-z0-9_-]{1,32}$/.test(qm.pr)) qParts.push("pr=" + qm.pr);
+          if (qm.fr && /^[A-Za-z0-9_-]{1,32}$/.test(qm.fr)) qParts.push("fr=" + qm.fr);
+          rawValue = qParts.join("; ");
+          fingerprint = sha256("kps=" + qm.kps + "\nsign=" + qm.sign + "\nvcode=" + qm.vcode);
+        } else {
+          var qRawCookie = header(ctx.request.headers, "cookie");
+          if (!qRawCookie) return;
+          var qMap = parseCookieMap(qRawCookie, ["__pus", "__puus"]);
+          if (!qMap.__pus || !qMap.__puus) return;
+          extraMeta.cookieMap = qMap;
+          rawValue = formatCookie(qMap);
+          fingerprint = sha256("__pus=" + qMap.__pus + "\n__puus=" + qMap.__puus);
+        }
+      } else if (platform.id === "thermo") {
         if (isResponseEvent) {
           var thermoResp;
           try { thermoResp = JSON.parse(ctx.response.body); } catch (_) { return; }
@@ -864,21 +909,39 @@
       }
 
       if (platform.id === "quark") {
-        var qRes = await requestJson("夸克", "get", platform.validateUrl, {
-          Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_DESKTOP
-        }, undefined, alive);
-        var g = qRes.data;
-        if (!g || g.code !== 0 || (g.status !== undefined && g.status !== 200) || !g.data || !g.data.cap_sign || typeof g.data.cap_sign.sign_daily !== "boolean") {
-          var qDiag = "code=" + String(g && g.code !== undefined ? g.code : "?") +
-            ", status=" + String(g && g.status !== undefined ? g.status : "?") +
-            ", cap_sign=" + String(Boolean(g && g.data && g.data.cap_sign));
-          fail("夸克凭据验证失败（" + qDiag + "），请登录网页版重新获取");
+        var qValidateUrl = platform.validateUrl;
+        var qHeaders = { Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_DESKTOP };
+        if (extraMeta.quarkMobile) {
+          var mPr = extraMeta.quarkMobile.pr || "UCBrowser";
+          var mFr = extraMeta.quarkMobile.fr || "android";
+          qValidateUrl = "https://drive-m.quark.cn/1/clouddrive/capacity/growth/info?pr=" +
+            encodeURIComponent(mPr) + "&fr=" + encodeURIComponent(mFr) + "&uc_param_str=&kps=" +
+            encodeURIComponent(extraMeta.quarkMobile.kps) + "&sign=" +
+            encodeURIComponent(extraMeta.quarkMobile.sign) + "&vcode=" +
+            encodeURIComponent(extraMeta.quarkMobile.vcode);
+        } else {
+          qHeaders.Cookie = rawValue;
         }
-        if (applySetCookies(extraMeta.cookieMap, qRes.headers, ["__pus", "__puus"])) {
+        var qRes = await requestJson("夸克", "get", qValidateUrl, qHeaders, undefined, alive);
+        var g = qRes.data;
+        if (!g || g.code !== 0 || (g.status !== undefined && g.status !== 200) || !g.data) {
+          var qDiag = "code=" + String(g && g.code !== undefined ? g.code : "?") +
+            ", status=" + String(g && g.status !== undefined ? g.status : "?");
+          fail("夸克凭据验证失败（" + qDiag + "），请重新获取");
+        }
+        if (!g.data.cap_sign || typeof g.data.cap_sign.sign_daily !== "boolean") {
+          if (!extraMeta.quarkMobile) {
+            fail("夸克网页版未返回签到字段（cap_sign=false）；请打开「夸克 App → 网盘 → 领空间/签到」自动抓取新版 kps/sign/vcode 凭据");
+          }
+          fail("夸克移动端凭据验证失败（cap_sign=false），请在夸克 App 签到页重试");
+        }
+        if (extraMeta.cookieMap && applySetCookies(extraMeta.cookieMap, qRes.headers, ["__pus", "__puus"])) {
           rawValue = formatCookie(extraMeta.cookieMap);
           fingerprint = sha256("__pus=" + extraMeta.cookieMap.__pus + "\n__puus=" + extraMeta.cookieMap.__puus);
         }
-        accountIdentity = (g.data.uid || g.data.user_id) ? String(g.data.uid || g.data.user_id) : extraMeta.cookieMap.__pus;
+        accountIdentity = (g.data.uid || g.data.user_id)
+          ? String(g.data.uid || g.data.user_id)
+          : (extraMeta.quarkMobile ? extraMeta.quarkMobile.kps : extraMeta.cookieMap.__pus);
       } else if (platform.id === "thermo") {
         if (!extraMeta.thermoReply) {
           var tRes = await requestJson("赛默飞", "get", platform.validateUrl, {

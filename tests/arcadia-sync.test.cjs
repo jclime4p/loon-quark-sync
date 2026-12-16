@@ -380,3 +380,35 @@ test("disabled platform performs zero network calls and reset clears all platfor
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
   assert.match(f.notifications[0], /已清除本机 11 个平台/);
 });
+
+test("captures Quark mobile App kps/sign/vcode credentials and gives clear guidance when web cap_sign is absent", async () => {
+  const f = fixture({
+    args: { quark_enabled: true },
+    httpOverride: (method, request) => {
+      if (request.url.startsWith("https://drive-m.quark.cn/1/clouddrive/capacity/growth/info") && request.url.includes("kps=kps123")) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 0, status: 200, data: { uid: "q99", cap_sign: { sign_daily: false } } }) };
+      }
+      if (request.url === sync.PLATFORMS.quark.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 0, status: 200, data: { member_type: "NORMAL" } }) };
+      }
+      return null;
+    }
+  });
+  delete f.ctx.args.quark_env;
+
+  // Web cookie missing cap_sign guides user to Quark App instead of uploading unusable web cookie
+  f.ctx.request = { url: "https://drive-pc.quark.cn/1/clouddrive/file/sort", headers: { Cookie: "__pus=p1; __puus=p2" } };
+  f.ctx.response = null;
+  await sync.run(f.ctx);
+  assert.match(f.notifications[0], /cap_sign=false.*夸克 App/);
+  assert.equal([...f.envs.keys()].some(k => k.startsWith("QUARK_COOKIE")), false);
+
+  // Mobile App kps/sign/vcode succeeds and uploads cleanly
+  f.ctx.now = () => 1700000200000;
+  f.ctx.request = {
+    url: "https://drive-m.quark.cn/1/clouddrive/capacity/growth/info?pr=UCBrowser&fr=ios&kps=kps123&sign=sig456&vcode=789",
+    headers: {}
+  };
+  await sync.run(f.ctx);
+  assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("QUARK_COOKIE_") && v.value === "kps=kps123; sign=sig456; vcode=789; pr=UCBrowser; fr=ios"));
+});

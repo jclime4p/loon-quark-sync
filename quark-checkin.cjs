@@ -5,13 +5,35 @@ const QUERY = "?pr=ucpro&fr=pc&uc_param_str=";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const MEMBER_TYPES = new Set(["NORMAL", "VIP", "SVIP", "SUPER_VIP", "88VIP"]);
 const QUARK_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+const QUARK_MOBILE_HOSTS = new Set(["drive-m.quark.cn", "drive-pc.quark.cn", "drive-h.quark.cn"]);
 
 function credential(raw, envName = "QUARK_COOKIE") {
   if (typeof raw !== "string" || !raw.trim() || raw.length > 16384 || /[\r\n\x00]|&&/.test(raw)) {
     throw new Error(`请配置单账号 ${envName}，不支持多账号拼接`);
   }
+  const trimmed = raw.trim();
+  if (/^https:\/\//i.test(trimmed)) {
+    let parsedUrl;
+    try { parsedUrl = new URL(trimmed); } catch (_) { throw new Error(`${envName} 链接格式不正确`); }
+    if (!QUARK_MOBILE_HOSTS.has(parsedUrl.hostname)) {
+      throw new Error(`${envName} 必须是夸克官方网盘链接`);
+    }
+    const kps = (parsedUrl.searchParams.get("kps") || "").trim();
+    const sign = (parsedUrl.searchParams.get("sign") || "").trim();
+    const vcode = (parsedUrl.searchParams.get("vcode") || "").trim();
+    if (!kps || !sign || !vcode) {
+      throw new Error("夸克链接缺少 kps、sign 或 vcode 参数，请在夸克 App 签到页重新抓取");
+    }
+    const fields = new Map([["kps", kps], ["sign", sign], ["vcode", vcode]]);
+    const pr = (parsedUrl.searchParams.get("pr") || "").trim();
+    const fr = (parsedUrl.searchParams.get("fr") || "").trim();
+    if (pr && /^[A-Za-z0-9_-]{1,32}$/.test(pr)) fields.set("pr", pr);
+    if (fr && /^[A-Za-z0-9_-]{1,32}$/.test(fr)) fields.set("fr", fr);
+    return fields;
+  }
+
   const fields = new Map();
-  for (const part of raw.split(";")) {
+  for (const part of trimmed.split(";")) {
     if (!part.trim()) continue;
     const at = part.indexOf("=");
     const name = part.slice(0, at).trim();
@@ -20,22 +42,29 @@ function credential(raw, envName = "QUARK_COOKIE") {
       throw new Error("Cookie 字段不合法或重复");
     }
     if (fields.has(name)) {
-      if (name === "__pus" || name === "__puus") {
+      if (name === "__pus" || name === "__puus" || name === "kps" || name === "sign" || name === "vcode") {
         throw new Error("Cookie 字段不合法或重复");
       }
       continue;
     }
     fields.set(name, value);
   }
+  if (fields.get("kps") && fields.get("sign") && fields.get("vcode")) {
+    return fields;
+  }
   if (!fields.get("__pus") || !fields.get("__puus")) {
-    throw new Error("缺少网页版 __pus 或 __puus，请在手机重新采集");
+    throw new Error("缺少网页版 __pus/__puus 或移动端 kps/sign/vcode，请在手机重新采集");
   }
   return fields;
 }
 
-function extractSummary(data) {
+function extractSummary(data, isMobile = false) {
   if (!data || !data.cap_sign || typeof data.cap_sign.sign_daily !== "boolean") {
-    throw new Error("夸克签到状态结构已变更，停止执行");
+    throw new Error(
+      isMobile
+        ? "夸克签到状态结构已变更，停止执行"
+        : "夸克网页版接口未返回签到字段（cap_sign）；请打开夸克 App 网盘签到页抓取新版 kps/sign/vcode 凭据"
+    );
   }
   const capSign = data.cap_sign;
   const memberRaw = typeof data.member_type === "string" ? data.member_type.trim().toUpperCase() : "";
@@ -120,20 +149,30 @@ function parseCliArgs(argv, env = process.env) {
 
 async function checkin({ cookie, checkOnly = false, fetchImpl = globalThis.fetch, timeoutMs = 15000, envName = "QUARK_COOKIE" }) {
   const fields = credential(cookie, envName);
+  const isMobile = Boolean(fields.get("kps") && fields.get("sign") && fields.get("vcode"));
   let cookieRotated = false;
+
+  function buildQuery() {
+    if (!isMobile) return QUERY;
+    const pr = fields.get("pr") || "UCBrowser";
+    const fr = fields.get("fr") || "android";
+    return `?pr=${encodeURIComponent(pr)}&fr=${encodeURIComponent(fr)}&uc_param_str=&kps=${encodeURIComponent(fields.get("kps"))}&sign=${encodeURIComponent(fields.get("sign"))}&vcode=${encodeURIComponent(fields.get("vcode"))}`;
+  }
 
   async function call(path, body) {
     let response;
     try {
       const headers = {
-        Cookie: Array.from(fields, ([key, value]) => key + "=" + value).join("; "),
         Accept: "application/json",
         Referer: "https://pan.quark.cn/",
         Origin: "https://pan.quark.cn",
         "User-Agent": QUARK_UA
       };
+      if (!isMobile) {
+        headers.Cookie = Array.from(fields, ([key, value]) => key + "=" + value).join("; ");
+      }
       if (body) headers["Content-Type"] = "application/json";
-      response = await fetchImpl(ROOT + path + QUERY, {
+      response = await fetchImpl(ROOT + path + buildQuery(), {
         method: body ? "POST" : "GET",
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
@@ -159,25 +198,27 @@ async function checkin({ cookie, checkOnly = false, fetchImpl = globalThis.fetch
     }
 
     // Accept cookie rotation only from the fixed HTTPS Quark endpoint, only known cookie names.
-    const setCookies = typeof response.headers?.getSetCookie === "function"
-      ? response.headers.getSetCookie()
-      : (response.headers?.get("set-cookie") || "").split(/,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=)/);
-    for (const line of setCookies) {
-      const pair = String(line).split(";", 1)[0];
-      const at = pair.indexOf("=");
-      const name = pair.slice(0, at).trim();
-      const value = pair.slice(at + 1).trim();
-      if (at > 0 && (fields.has(name) || name === "__pus" || name === "__puus") && value && !/[\r\n\x00]/.test(value)) {
-        if (fields.get(name) !== value) {
-          fields.set(name, value);
-          cookieRotated = true;
+    if (!isMobile) {
+      const setCookies = typeof response.headers?.getSetCookie === "function"
+        ? response.headers.getSetCookie()
+        : (response.headers?.get("set-cookie") || "").split(/,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=)/);
+      for (const line of setCookies) {
+        const pair = String(line).split(";", 1)[0];
+        const at = pair.indexOf("=");
+        const name = pair.slice(0, at).trim();
+        const value = pair.slice(at + 1).trim();
+        if (at > 0 && (fields.has(name) || name === "__pus" || name === "__puus") && value && !/[\r\n\x00]/.test(value)) {
+          if (fields.get(name) !== value) {
+            fields.set(name, value);
+            cookieRotated = true;
+          }
         }
       }
     }
 
     let result;
     try { result = await response.json(); } catch (_) { throw new Error("夸克响应不是 JSON"); }
-    if (!result || result.status !== 200 || result.code !== 0 || !result.data || typeof result.data !== "object") {
+    if (!result || (result.status !== undefined && result.status !== 200) || result.code !== 0 || !result.data || typeof result.data !== "object") {
       const codeInfo = Number.isFinite(result?.code) ? `（code=${result.code}）` : "";
       throw new Error(`夸克业务响应失败${codeInfo}：凭据可能已过期或签到接口已变更，请重新采集后检查`);
     }
@@ -185,7 +226,7 @@ async function checkin({ cookie, checkOnly = false, fetchImpl = globalThis.fetch
   }
 
   const before = await call("info");
-  const beforeSummary = extractSummary(before);
+  const beforeSummary = extractSummary(before, isMobile);
   if (checkOnly) {
     return { state: "checked", ...beforeSummary, cookieRotated };
   }
@@ -195,7 +236,7 @@ async function checkin({ cookie, checkOnly = false, fetchImpl = globalThis.fetch
 
   const signResult = await call("sign", { sign_cyclic: true });
   const after = await call("info");
-  const afterSummary = extractSummary(after);
+  const afterSummary = extractSummary(after, isMobile);
   if (!afterSummary.signed) {
     throw new Error("签到提交后未确认已签到；请查看夸克页面，不自动重复提交");
   }
