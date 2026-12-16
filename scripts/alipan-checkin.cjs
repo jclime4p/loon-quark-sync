@@ -1,6 +1,7 @@
 /* Run on Arcadia with Node.js >= 18. No npm dependencies. */
 "use strict";
 const TOKEN_URL = "https://auth.alipan.com/v2/account/token";
+const TOKEN_FALLBACK_URL = "https://auth.aliyundrive.com/v2/account/token";
 const USER_URL = "https://user.alipan.com/v2/user/get";
 const SIGN_LIST_URL = "https://member.alipan.com/v1/activity/sign_in_list?_rx-s=mobile";
 const SIGN_REWARD_URL = "https://member.alipan.com/v1/activity/sign_in_reward?_rx-s=mobile";
@@ -11,7 +12,7 @@ function validateRefreshToken(raw, envName = "ALIPAN_REFRESH_TOKEN") {
   if (typeof raw !== "string" || !raw.trim() || raw.length > 2048 || /[\r\n\x00]|&&/.test(raw)) {
     throw new Error(`请配置单账号 ${envName}，不支持多账号拼接`);
   }
-  const token = raw.trim();
+  const token = raw.trim().replace(/^['"]+|['"]+$/g, "");
   if (/\s/.test(token) || token.length < 16) {
     throw new Error(`${envName} 格式不正确，请填写有效的阿里云盘 refresh_token`);
   }
@@ -54,12 +55,14 @@ function parseCliArgs(argv, env = process.env) {
 async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetchImpl = globalThis.fetch, timeoutMs = 15000, envName = "ALIPAN_REFRESH_TOKEN" }) {
   const token = validateRefreshToken(refreshToken, envName);
 
-  async function postJson(url, body, authToken) {
+  async function postJson(url, body, authToken, stepLabel = "请求") {
     let response;
     try {
       const headers = {
         "Content-Type": "application/json",
         Accept: "application/json",
+        Origin: "https://www.alipan.com",
+        Referer: "https://www.alipan.com/",
         "User-Agent": UA
       };
       if (authToken) headers.Authorization = "Bearer " + authToken;
@@ -72,26 +75,44 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
       });
     } catch (error) {
       if (error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-        throw new Error("阿里云盘请求超时，请检查网络连接");
+        throw new Error(`阿里云盘「${stepLabel}」请求超时，请检查网络连接`);
       }
-      throw new Error("阿里云盘请求失败：检查网络、TLS 或接口是否重定向");
+      throw new Error(`阿里云盘「${stepLabel}」请求失败：检查网络、TLS 或接口是否重定向`);
     }
 
     if (!response.ok) {
       const status = Number(response.status) || 0;
+      let errCode = "";
+      try {
+        const errBody = await response.json();
+        if (errBody && typeof errBody.code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(errBody.code)) {
+          errCode = `, code=${errBody.code}`;
+        }
+      } catch (_) {}
       if (status === 400 || status === 401 || status === 403) {
-        throw new Error(`阿里云盘鉴权失败（HTTP ${status}）：refresh_token 可能已过期或客户端受限`);
+        const err = new Error(`阿里云盘「${stepLabel}」鉴权失败（HTTP ${status}${errCode}）：refresh_token 可能已过期或客户端受限`);
+        err.httpStatus = status;
+        throw err;
       }
-      if (status === 429) throw new Error("阿里云盘请求过于频繁（HTTP 429），请稍后再试");
-      throw new Error("阿里云盘请求失败：HTTP " + status);
+      if (status === 429) throw new Error(`阿里云盘「${stepLabel}」请求过于频繁（HTTP 429），请稍后再试`);
+      throw new Error(`阿里云盘「${stepLabel}」请求失败：HTTP ${status}${errCode}`);
     }
 
     let data;
-    try { data = await response.json(); } catch (_) { throw new Error("阿里云盘响应不是 JSON"); }
+    try { data = await response.json(); } catch (_) { throw new Error(`阿里云盘「${stepLabel}」响应不是 JSON`); }
     return data;
   }
 
-  const auth = await postJson(TOKEN_URL, { grant_type: "refresh_token", refresh_token: token });
+  let auth;
+  try {
+    auth = await postJson(TOKEN_URL, { grant_type: "refresh_token", refresh_token: token }, undefined, "刷新令牌");
+  } catch (err) {
+    if (err && err.httpStatus === 403) {
+      auth = await postJson(TOKEN_FALLBACK_URL, { grant_type: "refresh_token", refresh_token: token }, undefined, "刷新令牌");
+    } else {
+      throw err;
+    }
+  }
   if (!auth || typeof auth.access_token !== "string" || !auth.access_token.trim()) {
     throw new Error("阿里云盘刷新 access_token 失败：请重新获取 refresh_token");
   }
@@ -99,14 +120,14 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
   const tokenRotated = typeof auth.refresh_token === "string" && auth.refresh_token.trim() !== "" && auth.refresh_token.trim() !== token;
 
   if (checkOnly) {
-    const user = await postJson(USER_URL, {}, accessToken);
+    const user = await postJson(USER_URL, {}, accessToken, "用户校验");
     if (!user || typeof user.user_id !== "string" || !user.user_id) {
       throw new Error("阿里云盘用户信息校验失败，请重新获取 refresh_token");
     }
     return { state: "checked", signInCount: null, claimedDays: [], rewards: [], tokenRotated };
   }
 
-  const listRes = await postJson(SIGN_LIST_URL, { isReward: false }, accessToken);
+  const listRes = await postJson(SIGN_LIST_URL, { "_rx-s": "mobile", isReward: false }, accessToken, "签到列表");
   if (!listRes || listRes.success !== true || !listRes.result || !Number.isInteger(listRes.result.signInCount) || !Array.isArray(listRes.result.signInLogs)) {
     throw new Error("阿里云盘签到接口响应异常，接口可能已变更或需更新客户端");
   }
@@ -121,7 +142,7 @@ async function checkin({ refreshToken, checkOnly = false, claimAll = false, fetc
   const claimedDays = [];
   const rewards = [];
   for (const day of targetDays) {
-    const rewardRes = await postJson(SIGN_REWARD_URL, { signInDay: day }, accessToken);
+    const rewardRes = await postJson(SIGN_REWARD_URL, { signInDay: day }, accessToken, "领取奖励");
     if (!rewardRes || rewardRes.success !== true) {
       throw new Error(`阿里云盘第 ${day} 天签到奖励领取失败`);
     }
