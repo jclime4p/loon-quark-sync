@@ -98,32 +98,54 @@ async function checkin({
   let cookieHeader = parsed.kind === "cookie" ? parsed.cookieHeader : "";
 
   if (parsed.kind === "url") {
-    let resp;
-    try {
-      resp = await fetchImpl(parsed.url, {
-        method: "GET",
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: { "User-Agent": UA, Accept: "text/html,application/json" }
-      });
-    } catch (error) {
-      if (error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-        throw new Error("顺丰授权链接请求超时，请检查网络连接");
+    const cookieJar = new Map();
+    let currentUrl = parsed.url;
+    for (let hop = 0; hop < 4; hop++) {
+      let resp;
+      try {
+        const reqHeaders = { "User-Agent": UA, Accept: "text/html,application/json" };
+        if (cookieJar.size) {
+          reqHeaders.Cookie = Array.from(cookieJar, ([k, v]) => k + "=" + v).join("; ");
+        }
+        resp = await fetchImpl(currentUrl, {
+          method: "GET",
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: reqHeaders
+        });
+      } catch (error) {
+        if (error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+          throw new Error("顺丰授权链接请求超时，请检查网络连接");
+        }
+        throw new Error("顺丰授权链接请求失败，请检查网络或 TLS");
       }
-      throw new Error("顺丰授权链接请求失败，请检查网络或 TLS");
+      const setCookies = typeof resp.headers?.getSetCookie === "function"
+        ? resp.headers.getSetCookie()
+        : (resp.headers?.get("set-cookie") || "").split(/,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=)/);
+      for (const line of setCookies) {
+        const pair = String(line).split(";", 1)[0].trim();
+        const at = pair.indexOf("=");
+        if (at > 0) {
+          const name = pair.slice(0, at).trim();
+          const val = pair.slice(at + 1).trim();
+          if (name && val && !/[\r\n\x00]/.test(val)) cookieJar.set(name, val);
+        }
+      }
+      const status = Number(resp.status) || 0;
+      const loc = resp.headers?.get ? resp.headers.get("location") : "";
+      if (status >= 300 && status < 400 && loc) {
+        let nextUrl;
+        try { nextUrl = new URL(loc, currentUrl); } catch (_) { break; }
+        if (nextUrl.protocol !== "https:" || nextUrl.hostname !== SF_HOST) break;
+        currentUrl = nextUrl.toString();
+        continue;
+      }
+      break;
     }
-    const setCookies = typeof resp.headers?.getSetCookie === "function"
-      ? resp.headers.getSetCookie()
-      : (resp.headers?.get("set-cookie") || "").split(/,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=)/);
-    const pairs = [];
-    for (const line of setCookies) {
-      const pair = String(line).split(";", 1)[0].trim();
-      if (pair.includes("=")) pairs.push(pair);
-    }
-    if (!pairs.length) {
+    if (!cookieJar.size) {
       throw new Error("顺丰授权链接未返回有效会话 Cookie，链接可能已失效");
     }
-    cookieHeader = pairs.join("; ");
+    cookieHeader = Array.from(cookieJar, ([k, v]) => k + "=" + v).join("; ");
   }
 
   async function postSf(url, bodyObj) {

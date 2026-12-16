@@ -58,7 +58,7 @@
       enabledArg: "alipan_enabled",
       envArg: "alipan_env",
       defaultEnv: "ALIPAN_REFRESH_TOKEN",
-      responseMatch: /^https:\/\/(?:auth|api)\.(?:alipan|aliyundrive)\.com\/(?:v2\/account\/token|token\/refresh)\/?(?:\?|$)/i
+      responseMatch: /^https:\/\/(?:auth|api)\.(?:alipan|aliyundrive)\.com\/(?:v2\/(?:account|oauth)\/token|oauth\/token|token\/(?:get|refresh))\/?(?:\?|$)/i
     },
     cloud189: {
       id: "cloud189",
@@ -84,6 +84,7 @@
       enabledArg: "sf_enabled",
       envArg: "sf_env",
       defaultEnv: "SF_COOKIE",
+      match: /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/share\/(?:weChat|app)\/(?:shareRedirect|activityRedirect|shareGiftReceiveRedirect)/i,
       responseMatch: /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/commonPost\/~memberNonactivity~/i
     },
     skland: {
@@ -808,7 +809,7 @@
       var rawValue = "";
       var fingerprint = "";
       var accountIdentity = "";
-      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null };
+      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null, sfKind: "" };
 
       if (platform.id === "quark") {
         var qm = extractQuarkMobileParams(ctx.request.url || "", ctx.request.headers);
@@ -856,17 +857,27 @@
         if (!rawValue || rawValue.length < 12 || /[\s\r\n\x00]/.test(rawValue)) return;
         fingerprint = sha256(rawValue);
       } else if (platform.id === "sf") {
-        if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
-        var sfResp;
-        try { sfResp = JSON.parse(ctx.response.body); } catch (_) { return; }
-        if (!sfResp || sfResp.success !== true) return;
-        var sfRawCookie = header(ctx.request.headers, "cookie");
-        if (!sfRawCookie) return;
-        var sfMap = parseCookieMap(sfRawCookie, ["sessionId"]);
-        if (!sfMap.sessionId) return;
-        rawValue = formatCookie(sfMap);
-        accountIdentity = sfMap.sessionId;
-        fingerprint = sha256("sessionId=" + sfMap.sessionId);
+        if (!isResponseEvent) {
+          var sfUrl = String(ctx.request.url || "").trim();
+          if (!sfUrl || sfUrl.length > 16384 || /[\r\n\x00]|&&/.test(sfUrl)) return;
+          rawValue = sfUrl;
+          extraMeta.sfKind = "url";
+          accountIdentity = "sfurl:" + sha256(sfUrl).slice(0, 12);
+          fingerprint = sha256("sfurl=" + sfUrl);
+        } else {
+          if (Number(ctx.response.status) !== 200) return;
+          var sfResp;
+          try { sfResp = JSON.parse(ctx.response.body); } catch (_) { return; }
+          if (!sfResp || sfResp.success !== true) return;
+          var sfRawCookie = header(ctx.request.headers, "cookie");
+          if (!sfRawCookie) return;
+          var sfMap = parseCookieMap(sfRawCookie, ["sessionId"]);
+          if (!sfMap.sessionId) return;
+          rawValue = formatCookie(sfMap);
+          extraMeta.sfKind = "cookie";
+          accountIdentity = sfMap.sessionId;
+          fingerprint = sha256("sessionId=" + sfMap.sessionId);
+        }
       } else {
         var rawCookie = header(ctx.request.headers, "cookie");
         if (!rawCookie) return;
@@ -896,8 +907,11 @@
 
       var now = ctx.now();
       var state = read(pKey);
+      if (platform.id === "sf" && extraMeta.sfKind === "cookie" && state.kind === "url") return;
       if (state.fingerprint === fingerprint && now - state.syncedAt < DEDUPE_TTL_MS) return;
-      if (state.attemptAt && now - state.attemptAt < cfg.cooldown) return;
+      if (!(platform.id === "sf" && extraMeta.sfKind === "url" && state.kind !== "url")) {
+        if (state.attemptAt && now - state.attemptAt < cfg.cooldown) return;
+      }
       if (read(lock).until > now) return;
 
       lease = String(now) + ":" + Math.random().toString(36).slice(2);
@@ -986,6 +1000,16 @@
           fail("网易云音乐登录态验证失败，请重新登录网页版");
         }
         accountIdentity = neRes.data.account.id ? "uid:" + String(neRes.data.account.id) : extraMeta.cookieMap.MUSIC_U;
+      } else if (platform.id === "sf" && extraMeta.sfKind === "url") {
+        var sfCheck = await requestRaw("顺丰速运", "get", rawValue, {
+          Accept: "text/html,application/json", "User-Agent": UA_WX
+        }, undefined, alive, true);
+        var sfSetCookie = String(header(sfCheck.headers, "set-cookie") || "");
+        var sfLoc = String(header(sfCheck.headers, "location") || "");
+        var sfSameHostRedirect = sfCheck.status >= 300 && sfCheck.status < 400 && /^https:\/\/mcs-mimp-web\.sf-express\.com\//i.test(sfLoc);
+        if (sfCheck.status < 200 || sfCheck.status >= 400 || (!sfSetCookie && !sfSameHostRedirect)) {
+          fail("顺丰长效链接校验失败，请重新在顺丰 App/小程序进入「我的 → 会员/积分」");
+        }
       } else if (platform.id === "skland") {
         var sRes = await requestJson("森空岛", "post", platform.validateUrl, {
           "Content-Type": "application/json", Accept: "application/json", "User-Agent": UA_MOBILE
@@ -1027,7 +1051,7 @@
       if (!cfg.explicitEnvs[platform.id] && !cfg.deviceSuffix) {
         try { ctx.write(upsertRes.envName, pKey + ":bound-env"); } catch (_) {}
       }
-      write(pKey, { fingerprint: fingerprint, syncedAt: ctx.now(), attemptAt: now });
+      write(pKey, { fingerprint: fingerprint, syncedAt: ctx.now(), attemptAt: now, kind: extraMeta.sfKind || undefined });
       if (upsertRes.status !== "unchanged" || !state.syncedAt) {
         var verb = upsertRes.status === "updated" ? "已覆盖更新到 " : "已同步到 ";
         tell(platform.label + "凭据验证通过，" + verb + upsertRes.envName);

@@ -412,3 +412,32 @@ test("captures Quark mobile App kps/sign/vcode credentials and gives clear guida
   await sync.run(f.ctx);
   assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("QUARK_COOKIE_") && v.value === "kps=kps123; sign=sig456; vcode=789; pr=UCBrowser; fr=ios"));
 });
+
+test("captures SF long-lived redirect URL and prevents short-lived sessionId Cookie from downgrading it", async () => {
+  const sfLongUrl = "https://mcs-mimp-web.sf-express.com/mcs-mimp/share/weChat/activityRedirect?source=mini&token=abc123";
+  const f = fixture({
+    args: { sf_enabled: true },
+    httpOverride: (method, request) => {
+      if (request.url === sfLongUrl) {
+        return { status: 302, headers: { "Set-Cookie": "sessionId=fresh1; Path=/", Location: "https://mcs-mimp-web.sf-express.com/mcs-mimp/home" }, body: "" };
+      }
+      return null;
+    }
+  });
+  delete f.ctx.args.sf_env;
+
+  // 1) Long-lived redirect URL captured first
+  f.ctx.request = { url: sfLongUrl, headers: {} };
+  f.ctx.response = null;
+  await sync.run(f.ctx);
+  const sfEntry = [...f.envs.entries()].find(([k]) => k.startsWith("SF_COOKIE_"));
+  assert.ok(sfEntry);
+  assert.equal(sfEntry[1].value, sfLongUrl);
+
+  // 2) Subsequent ~memberNonactivity~ response with short-lived sessionId must NOT overwrite the long-lived URL
+  f.ctx.now = () => 1700000200000;
+  f.ctx.request = { url: "https://mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~x", headers: { Cookie: "sessionId=short_lived_1h" } };
+  f.ctx.response = { status: 200, body: JSON.stringify({ success: true, obj: {} }) };
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get(sfEntry[0]).value, sfLongUrl);
+});

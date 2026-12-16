@@ -172,11 +172,11 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
   3. 复制 `MUSIC_U`（以及可选的 `__csrf`），填入 `MUSIC_U=你的值; __csrf=你的值`（只填 `MUSIC_U=你的值` 也可正常运行）到 Arcadia `NETEASE_COOKIE`。
 
 ### 3.7 顺丰速运（`SF_COOKIE`）
-- **核心字段**：含 `sessionId` 的 Cookie，或顺丰官方 `https://mcs-mimp-web.sf-express.com/mcs-mimp/...` 授权链接
+- **核心字段**：**优先抓顺丰官方长效重定向链接**（`https://mcs-mimp-web.sf-express.com/mcs-mimp/share/weChat|app/activityRedirect|shareRedirect...`，每天签到时会自动用该链接换取全新 `sessionId`，不会 1 小时过期）；同时兼容短效 `sessionId` Cookie
 - **Loon 自动抓取**：
   1. 开启 `开启顺丰速运采集`。
-  2. 打开微信 **「顺丰速运+」** 小程序（或顺丰速运 App），进入 **「我的 → 会员 / 积分 / 每日签到」** 页面。
-  3. 触发 `mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~...` 后自动提取含 `sessionId` 的 Cookie 并同步。
+  2. 打开 **顺丰速运 App** 或微信 **「顺丰速运+」** 小程序 → 进入 **「我的 → 会员 / 积分 / 每日签到 / 分享活动」** 页面，命中 `mcs-mimp-web.sf-express.com/mcs-mimp/share/.../(activityRedirect|shareRedirect|shareGiftReceiveRedirect)` 后会自动保存长效链接（并自动防止后续短效 `sessionId` 覆盖它）。
+  3. 说明：顺丰单独的 `sessionId` Cookie 通常只有 1–2 小时有效期（过期会报 `code=100111`），所以建议优先触发一次「我的 → 积分/会员活动页」让插件抓到长效链接。
 - **手动获取**：
   - 抓包顺丰小程序上述接口请求头里的完整 `Cookie`（必须包含 `sessionId=...`），或抓取顺丰会员页跳转时带参数的官方 `https://mcs-mimp-web.sf-express.com/mcs-mimp/...` 链接，直接填入 Arcadia `SF_COOKIE`。
 
