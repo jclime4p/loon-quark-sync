@@ -1,4 +1,4 @@
-/* Unified Arcadia check-in runner. Node.js >= 18, zero npm dependencies. */
+/* Unified Arcadia check-in runner with built-in failure notifications. Node.js >= 18, zero npm deps. */
 "use strict";
 const quark = require("./quark-checkin.cjs");
 const thermo = require("./scripts/thermo-checkin.cjs");
@@ -94,11 +94,19 @@ function parseList(raw, flagName) {
   return new Set(items);
 }
 
+function parseBoolEnv(raw) {
+  if (typeof raw !== "string") return false;
+  const val = raw.trim().toLowerCase();
+  return val === "true" || val === "1" || val === "yes";
+}
+
 function parseCliArgs(argv) {
   let checkOnly = false;
   let json = false;
   let list = false;
   let help = false;
+  let noNotify = false;
+  let notifyAlways = false;
   let only = null;
   let skip = new Set();
   let delayMs = 1500;
@@ -108,6 +116,8 @@ function parseCliArgs(argv) {
     if (arg === "--check") checkOnly = true;
     else if (arg === "--json") json = true;
     else if (arg === "--list") list = true;
+    else if (arg === "--no-notify") noNotify = true;
+    else if (arg === "--notify-always") notifyAlways = true;
     else if (arg === "--help" || arg === "-h") help = true;
     else if (arg === "--only") {
       if (i + 1 >= argv.length) throw new Error("参数 --only 缺少平台列表");
@@ -133,7 +143,7 @@ function parseCliArgs(argv) {
     throw new Error("参数 --delay-ms 应为 0 至 30000 的毫秒数");
   }
 
-  return { checkOnly, json, list, help, only, skip, delayMs };
+  return { checkOnly, json, list, help, noNotify, notifyAlways, only, skip, delayMs };
 }
 
 function resolveEnvName(provider, env) {
@@ -147,6 +157,115 @@ function resolveEnvName(provider, env) {
 
 function defaultSleep(ms) {
   return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+function isSafeNotifyUrl(raw, allowLocalHttp = false) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "https:") return true;
+    if (allowLocalHttp && u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function buildNotificationPayload(report) {
+  const failed = report.results.filter(r => r.status === "failed");
+  const ok = report.results.filter(r => r.status === "ok");
+  const hasFailure = failed.length > 0;
+  const title = hasFailure
+    ? `Arcadia 签到异常（失败 ${failed.length} / 成功 ${ok.length}）`
+    : `Arcadia 签到完成（成功 ${ok.length}）`;
+  const lines = [];
+  for (const item of failed) lines.push(`❌ ${item.name}：${item.message}`);
+  for (const item of ok) lines.push(`✅ ${item.name}：${item.message}`);
+  return {
+    title,
+    content: lines.join("\n"),
+    level: hasFailure ? "error" : "success",
+    hasFailure
+  };
+}
+
+async function sendNotifications(report, { env = process.env, notifyAlways = false, fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
+  const shouldNotify = report.failedCount > 0 || notifyAlways || parseBoolEnv(env?.NOTIFY_ON_SUCCESS);
+  if (!shouldNotify) return { sent: [], errors: [] };
+
+  const payload = buildNotificationPayload(report);
+  const sent = [];
+  const errors = [];
+
+  async function postChannel(name, url, headers, bodyObj, allowLocalHttp = false) {
+    if (!isSafeNotifyUrl(url, allowLocalHttp)) {
+      errors.push({ channel: name, message: "通知地址不安全或格式不正确（需 HTTPS）" });
+      return;
+    }
+    try {
+      const resp = await fetchImpl(url, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(bodyObj)
+      });
+      if (!resp.ok) {
+        errors.push({ channel: name, message: `HTTP ${Number(resp.status) || 0}` });
+      } else {
+        sent.push(name);
+      }
+    } catch (_) {
+      errors.push({ channel: name, message: "网络请求失败或超时" });
+    }
+  }
+
+  const barkUrl = typeof env?.BARK_URL === "string" ? env.BARK_URL.trim().replace(/\/+$/, "") : "";
+  if (barkUrl) {
+    await postChannel("bark", barkUrl, {}, {
+      title: payload.title,
+      body: payload.content,
+      group: "Arcadia签到",
+      level: payload.hasFailure ? "timeSensitive" : "active"
+    });
+  }
+
+  const arcadiaToken = typeof env?.ARCADIA_NOTIFY_TOKEN === "string" ? env.ARCADIA_NOTIFY_TOKEN.trim() : "";
+  if (arcadiaToken) {
+    const rawHost = typeof env?.ARCADIA_HOST === "string" && env.ARCADIA_HOST.trim()
+      ? env.ARCADIA_HOST.trim().replace(/\/+$/, "")
+      : "http://127.0.0.1:5678";
+    const apiUrl = /\/api\/open$/.test(rawHost)
+      ? rawHost + "/message/v1/create"
+      : rawHost + "/api/open/message/v1/create";
+    await postChannel("arcadia", apiUrl, { "api-token": arcadiaToken }, {
+      title: payload.title,
+      content: payload.content,
+      type: payload.level
+    }, true);
+  }
+
+  const tgToken = typeof env?.TG_BOT_TOKEN === "string" ? env.TG_BOT_TOKEN.trim() : "";
+  const tgChat = typeof env?.TG_CHAT_ID === "string" ? env.TG_CHAT_ID.trim() : "";
+  if (tgToken && tgChat) {
+    await postChannel("telegram", `https://api.telegram.org/bot${encodeURIComponent(tgToken)}/sendMessage`, {}, {
+      chat_id: tgChat,
+      text: `${payload.title}\n${payload.content}`
+    });
+  }
+
+  const webhookUrl = typeof env?.NOTIFY_WEBHOOK_URL === "string" ? env.NOTIFY_WEBHOOK_URL.trim() : "";
+  if (webhookUrl) {
+    await postChannel("webhook", webhookUrl, {}, {
+      title: payload.title,
+      content: payload.content,
+      level: payload.level,
+      okCount: report.okCount,
+      failedCount: report.failedCount,
+      skippedCount: report.skippedCount
+    });
+  }
+
+  return { sent, errors };
 }
 
 async function runAll({
@@ -248,11 +367,12 @@ function formatReport(report) {
 }
 
 const USAGE = [
-  "用法：node checkin-all.cjs [--check] [--only quark,thermo] [--skip v2ex] [--delay-ms 1500] [--json] [--list]",
-  "支持平台：" + PROVIDERS.map(p => `${p.id}(${p.defaultEnv})`).join("、")
+  "用法：node checkin-all.cjs [--check] [--only quark,thermo] [--skip v2ex] [--delay-ms 1500] [--no-notify] [--notify-always] [--json] [--list]",
+  "支持平台：" + PROVIDERS.map(p => `${p.id}(${p.defaultEnv})`).join("、"),
+  "可选通知变量：BARK_URL、ARCADIA_NOTIFY_TOKEN、TG_BOT_TOKEN+TG_CHAT_ID、NOTIFY_WEBHOOK_URL（默认仅失败时通知，NOTIFY_ON_SUCCESS=true 可每日通知）"
 ].join("\n");
 
-module.exports = { PROVIDERS, parseCliArgs, runAll, formatReport };
+module.exports = { PROVIDERS, parseCliArgs, runAll, formatReport, sendNotifications, buildNotificationPayload };
 
 if (require.main === module) {
   let options;
@@ -276,7 +396,7 @@ if (require.main === module) {
         only: options.only,
         skip: options.skip,
         delayMs: options.delayMs
-      }).then(report => {
+      }).then(async report => {
         if (report.okCount === 0 && report.failedCount === 0) {
           const msg = "未检测到任何已配置的签到环境变量；可用 --list 查看支持的平台与变量名";
           if (options.json) console.error(JSON.stringify({ error: msg, ...report }));
@@ -284,8 +404,20 @@ if (require.main === module) {
           process.exitCode = 1;
           return;
         }
-        if (options.json) console.log(JSON.stringify(report));
-        else console.log(formatReport(report));
+        let notifyResult = { sent: [], errors: [] };
+        if (!options.noNotify && (!options.checkOnly || options.notifyAlways)) {
+          notifyResult = await sendNotifications(report, {
+            env: process.env,
+            notifyAlways: options.notifyAlways
+          });
+        }
+        if (options.json) {
+          console.log(JSON.stringify({ ...report, notify: notifyResult }));
+        } else {
+          console.log(formatReport(report));
+          if (notifyResult.sent.length) console.log(`[NOTIFY] 已推送通知：${notifyResult.sent.join("、")}`);
+          for (const err of notifyResult.errors) console.error(`[NOTIFY-FAIL] ${err.channel}：${err.message}`);
+        }
         if (report.failedCount > 0) process.exitCode = 1;
       }).catch(error => {
         console.error(error.message);

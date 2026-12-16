@@ -1,0 +1,37 @@
+#!name = Arcadia 一体化凭据同步与任务托管
+#!desc = 一台手机只填一次 Arcadia 地址与令牌，按需开启夸克/赛默飞/B站/贴吧/V2EX 凭据采集，并自动在 Arcadia 创建「自动更新仓库」与「每日多平台签到」定时任务（支持同步 Bark 异常告警地址）。
+#!author = jclime4p
+#!homepage = https://github.com/jclime4p/loon-quark-sync
+#!loon_version = 3.5.1(983)
+
+[Argument]
+server = input,"",type=string,tag=Arcadia 地址,desc=只填一次：你的 HTTPS 面板地址或以 /api/open 结尾的地址
+token = input,"",type=string,tag=Arcadia 令牌,desc=只填一次：勾选 env:query、env:manage（如需自动建任务再勾 cron:query、cron:manage）
+bark_url = input,"",type=string,tag=Bark 告警地址（可选）,desc=例如 https://api.day.app/你的Key；签到失败时自动推送到 iPhone
+auto_setup = switch,true,type=boolean,tag=自动创建定时任务与拉库,desc=自动维护 Arcadia 中的「自动更新仓库」与「每日自动签到」任务
+checkin_cron = input,"15 8 * * *",type=string,tag=每日签到 Cron,desc=5 段 Cron（分 时 日 月 周），默认每天 08:15
+notify = switch,true,type=boolean,tag=同步结果通知
+cooldown = input,60,type=number,tag=尝试间隔（秒）,desc=失败后再次打开页面触发重试；范围 30 至 3600
+quark_enabled = switch,false,type=boolean,tag=开启夸克采集
+quark_env = input,"QUARK_COOKIE",type=string,tag=夸克环境变量名
+thermo_enabled = switch,false,type=boolean,tag=开启赛默飞采集
+thermo_env = input,"THERMO_TOKEN",type=string,tag=赛默飞环境变量名,desc=多台手机分别填 THERMO_TOKEN、THERMO_TOKEN_2 等即可互不覆盖
+bilibili_enabled = switch,false,type=boolean,tag=开启 B 站采集
+bilibili_env = input,"BILIBILI_COOKIE",type=string,tag=B 站环境变量名
+tieba_enabled = switch,false,type=boolean,tag=开启贴吧采集
+tieba_env = input,"TIEBA_COOKIE",type=string,tag=贴吧环境变量名
+v2ex_enabled = switch,false,type=boolean,tag=开启 V2EX 采集
+v2ex_env = input,"V2EX_COOKIE",type=string,tag=V2EX 环境变量名
+
+[Script]
+request if ${url} ~= /^https:\/\/(?:pan\.quark\.cn\/account\/info|drive-(?:pc|m)\.quark\.cn\/1\/clouddrive\/(?:capacity\/growth\/info|member))\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${cooldown}, ${quark_enabled}, ${quark_env}}) with enable=${quark_enabled}, tag="Arcadia-夸克采集", timeout=15
+request if ${url} ~= /^https:\/\/cmdebook\.thermofisher\.com\.cn(?::443)?\/weixin\//i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${cooldown}, ${thermo_enabled}, ${thermo_env}}) with enable=${thermo_enabled}, tag="Arcadia-赛默飞采集", timeout=15
+response if ${url} ~= /^https:\/\/cmdebook\.thermofisher\.com\.cn(?::443)?\/weixin\/member\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${cooldown}, ${thermo_enabled}, ${thermo_env}}) with enable=${thermo_enabled}, requires_body=true, tag="Arcadia-赛默飞补记", timeout=15
+request if ${url} ~= /^https:\/\/api\.bilibili\.com\/x\/web-interface\/nav\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${cooldown}, ${bilibili_enabled}, ${bilibili_env}}) with enable=${bilibili_enabled}, tag="Arcadia-B站采集", timeout=15
+request if ${url} ~= /^https:\/\/tieba\.baidu\.com\/(?:dc\/common\/tbs|mo\/q\/newmoindex)\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${cooldown}, ${tieba_enabled}, ${tieba_env}}) with enable=${tieba_enabled}, tag="Arcadia-贴吧采集", timeout=15
+request if ${url} ~= /^https:\/\/www\.v2ex\.com\/mission\/daily\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${cooldown}, ${v2ex_enabled}, ${v2ex_env}}) with enable=${v2ex_enabled}, tag="Arcadia-V2EX采集", timeout=15
+generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${bark_url}, ${auto_setup}, ${checkin_cron}, ${notify}, ${quark_enabled}, ${quark_env}, ${thermo_enabled}, ${thermo_env}, ${bilibili_enabled}, ${bilibili_env}, ${tieba_enabled}, ${tieba_env}, ${v2ex_enabled}, ${v2ex_env}}) with tag="Arcadia：一键初始化任务并测试连接", timeout=15
+generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${notify}, ${cooldown}, ${quark_env}, ${thermo_env}, ${bilibili_env}, ${tieba_env}, ${v2ex_env}}) with tag="Arcadia：清除本机全部去重记录", timeout=15
+
+[Mitm]
+hostname = pan.quark.cn, drive-pc.quark.cn, drive-m.quark.cn, cmdebook.thermofisher.com.cn, api.bilibili.com, tieba.baidu.com, www.v2ex.com

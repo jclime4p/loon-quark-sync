@@ -3,14 +3,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const PLUGINS = {
+  arcadia: { pluginFile: "arcadia-sync.plugin", scriptFile: "arcadia-sync.js" },
   quark: { pluginFile: "quark-sync.plugin", scriptFile: "quark-sync.js" },
   thermo: { pluginFile: "thermo-sync.plugin", scriptFile: "thermo-sync.js" }
 };
 
 const USAGE = [
   "用法：",
-  "  远程静态托管：node tools/build-plugin.cjs [--plugin quark|thermo|all] https://你的静态文件地址/目录 [--out 目录]",
-  "  本地测试配置：node tools/build-plugin.cjs [--plugin quark|thermo|all] --local [本地脚本路径] [--out 目录]"
+  "  远程静态托管：node tools/build-plugin.cjs [--plugin arcadia|quark|thermo|all] https://你的静态文件地址/目录 [--out 目录]",
+  "  本地测试配置：node tools/build-plugin.cjs [--plugin arcadia|quark|thermo|all] --local [本地脚本路径] [--out 目录]"
 ].join("\n");
 
 function escapeRegex(text) {
@@ -55,7 +56,7 @@ function resolveScriptTarget(argv) {
 
   if (help) return { help: true };
   if (pluginName !== "all" && !PLUGINS[pluginName]) {
-    throw new Error(`未知插件 "${pluginName}"，可选：quark、thermo、all`);
+    throw new Error(`未知插件 "${pluginName}"，可选：arcadia、quark、thermo、all`);
   }
   if (!mode) throw new Error("请提供 HTTPS 静态文件目录或 --local");
 

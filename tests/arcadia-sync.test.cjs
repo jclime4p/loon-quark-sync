@@ -1,0 +1,194 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const sync = require("../arcadia-sync.js");
+
+const BASE_ARGS = {
+  server: "https://panel.example",
+  token: "arcadia-token-123",
+  bark_url: "https://api.day.app/FakeBarkKey",
+  auto_setup: true,
+  checkin_cron: "20 8 * * *",
+  notify: true,
+  cooldown: 60,
+  quark_enabled: true,
+  quark_env: "QUARK_COOKIE",
+  thermo_enabled: true,
+  thermo_env: "THERMO_TOKEN",
+  bilibili_enabled: true,
+  bilibili_env: "BILIBILI_COOKIE",
+  tieba_enabled: true,
+  tieba_env: "TIEBA_COOKIE",
+  v2ex_enabled: true,
+  v2ex_env: "V2EX_COOKIE"
+};
+
+const good = result => ({ code: 1, type: "success", result });
+
+function fixture(options = {}) {
+  const store = options.store || new Map();
+  const calls = [], notifications = [], donePayloads = [];
+  const envs = new Map((options.envs || []).map(row => [row.type, { ...row }]));
+  let crons = (options.crons || []).map(c => ({ ...c }));
+  let nextId = 10, now = 100000;
+
+  const ctx = {
+    args: { ...BASE_ARGS, ...options.args },
+    request: options.request === undefined ? null : options.request,
+    response: options.responseEvent || null,
+    scriptName: options.scriptName || "",
+    read: key => store.get(key),
+    write: (value, key) => { if (value === undefined) store.delete(key); else store.set(key, value); return true; },
+    now: () => now,
+    active: () => true,
+    done: payload => donePayloads.push(payload),
+    notify: message => notifications.push(message),
+    http: async (method, request) => {
+      calls.push({ method, ...request });
+      if (options.httpOverride) {
+        const custom = options.httpOverride(method, request, calls.length);
+        if (custom) return custom;
+      }
+      const url = request.url;
+      if (url === sync.PLATFORMS.quark.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ status: 200, code: 0, data: { cap_sign: { sign_daily: false } } }) };
+      }
+      if (url === sync.PLATFORMS.thermo.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 200, data: { integral: 999 } }) };
+      }
+      if (url === sync.PLATFORMS.bilibili.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 0, data: { isLogin: true } }) };
+      }
+      if (url === sync.PLATFORMS.tieba.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ is_login: 1, tbs: "tbs123" }) };
+      }
+      if (url === sync.PLATFORMS.v2ex.validateUrl) {
+        return { status: 200, headers: {}, body: "<html>每日登录奖励已领取</html>" };
+      }
+      if (url.includes("/env/v1/query")) {
+        const name = new URL(url).searchParams.get("name");
+        const found = envs.get(name);
+        return { status: 200, headers: {}, body: JSON.stringify(good(found ? [{ category: "ordinary", data: found }] : [])) };
+      }
+      if (url.endsWith("/env/v1/create")) {
+        const payload = JSON.parse(request.body).data;
+        envs.set(payload.type, { id: nextId++, group_id: 0, ...payload });
+        return { status: 200, headers: {}, body: JSON.stringify(good({ count: 1 })) };
+      }
+      if (url.endsWith("/env/v1/update")) {
+        const payload = JSON.parse(request.body).data;
+        const old = envs.get(payload.type);
+        envs.set(payload.type, { ...old, ...payload });
+        return { status: 200, headers: {}, body: JSON.stringify(good({ count: 1 })) };
+      }
+      if (url.includes("/cron/v1/page")) {
+        return { status: 200, headers: {}, body: JSON.stringify(good({ page: 1, size: 100, total: crons.length, list: crons })) };
+      }
+      if (url.endsWith("/cron/v1/create")) {
+        const payload = JSON.parse(request.body);
+        crons.push({ id: nextId++, ...payload });
+        return { status: 200, headers: {}, body: JSON.stringify(good(true)) };
+      }
+      if (url.endsWith("/cron/v1/update")) {
+        const payload = JSON.parse(request.body);
+        crons = crons.map(c => c.id === payload.id ? { ...c, ...payload } : c);
+        return { status: 200, headers: {}, body: JSON.stringify(good(true)) };
+      }
+      throw new Error("unexpected url " + url);
+    }
+  };
+  return { ctx, store, calls, notifications, donePayloads, envs, crons: () => crons, advance: ms => { now += ms; } };
+}
+
+test("arcadia-sync.plugin regexes match arcadia-sync.js PLATFORMS and use explicit v2 types", () => {
+  const plugin = fs.readFileSync(path.resolve(__dirname, "..", "arcadia-sync.plugin"), "utf8");
+  for (const p of Object.values(sync.PLATFORMS)) {
+    assert.ok(plugin.includes(p.match.toString()), `missing match regex for ${p.id}`);
+    if (p.responseMatch) assert.ok(plugin.includes(p.responseMatch.toString()), `missing response regex for ${p.id}`);
+  }
+  assert.match(plugin, /^server = input,"",type=string,/m);
+  assert.match(plugin, /^token = input,"",type=string,/m);
+  assert.match(plugin, /^auto_setup = switch,true,type=boolean,/m);
+  assert.match(plugin, /^checkin_cron = input,"15 8 \* \* \*",type=string,/m);
+});
+
+test("one-tap init syncs BARK_URL, creates both managed cron tasks, and updates cron without duplicating", async () => {
+  const f = fixture({ scriptName: "Arcadia：一键初始化任务并测试连接" });
+  delete f.ctx.args.cooldown;
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get("BARK_URL").value, "https://api.day.app/FakeBarkKey");
+  assert.equal(f.crons().length, 2);
+  assert.equal(f.crons()[0].name, sync.SYNC_REPO_TASK_NAME);
+  assert.equal(f.crons()[1].name, sync.CHECKIN_TASK_NAME);
+  assert.equal(f.crons()[1].cron, "20 8 * * *");
+  assert.match(f.notifications[0], /Arcadia 连接正常.*Bark 推送已同步.*新建 2 个/);
+
+  // Re-run with updated checkin_cron: updates existing task instead of duplicating.
+  f.ctx.args.checkin_cron = "30 9 * * *";
+  await sync.run(f.ctx);
+  assert.equal(f.crons().length, 2);
+  assert.equal(f.crons()[1].cron, "30 9 * * *");
+  assert.match(f.notifications[1], /更新 1 个.*就绪 1 个/);
+});
+
+test("one-tap init degrades gracefully when token lacks cron permissions", async () => {
+  const f = fixture({
+    scriptName: "Arcadia：一键初始化任务并测试连接",
+    httpOverride: (m, req) => req.url.includes("/cron/v1/") ? { status: 403, headers: {}, body: "{}" } : null
+  });
+  await sync.run(f.ctx);
+  assert.match(f.notifications[0], /Arcadia 连接正常.*缺少 cron:query\/cron:manage 权限/);
+});
+
+test("captures and syncs all 5 platforms with single Arcadia config, seamlessly taking over legacy owner tags", async () => {
+  const legacyEnvs = [
+    { id: 1, group_id: 0, type: "QUARK_COOKIE", description: "loon-quark-sync:v1", enable: 1, value: "__pus=old; __puus=old" },
+    { id: 2, group_id: 0, type: "THERMO_TOKEN", description: "loon-thermo-sync:v1", enable: 1, value: "Bearer old-tok" }
+  ];
+  const f = fixture({ envs: legacyEnvs });
+
+  const cases = [
+    { req: { url: "https://pan.quark.cn/account/info", headers: { Cookie: "__pus=p1; __puus=p2" } }, env: "QUARK_COOKIE", contains: "__pus=p1" },
+    { req: { url: "https://cmdebook.thermofisher.com.cn/weixin/member", headers: { Authorization: "Bearer new.thermo" } }, resp: { status: 200, body: '{"code":200,"data":{"integral":123}}' }, env: "THERMO_TOKEN", contains: "Bearer new.thermo" },
+    { req: { url: "https://api.bilibili.com/x/web-interface/nav", headers: { Cookie: "SESSDATA=s1; bili_jct=c1" } }, env: "BILIBILI_COOKIE", contains: "SESSDATA=s1" },
+    { req: { url: "https://tieba.baidu.com/dc/common/tbs", headers: { Cookie: "BDUSS=bd123" } }, env: "TIEBA_COOKIE", contains: "BDUSS=bd123" },
+    { req: { url: "https://www.v2ex.com/mission/daily", headers: { Cookie: "A2=v2a2" } }, env: "V2EX_COOKIE", contains: "A2=v2a2" }
+  ];
+
+  for (const item of cases) {
+    f.ctx.request = item.req;
+    f.ctx.response = item.resp || null;
+    await sync.run(f.ctx);
+    assert.ok(f.envs.get(item.env).value.includes(item.contains), `expected ${item.env} synced`);
+  }
+
+  // Auto-setup ran once on first capture and created both cron tasks!
+  assert.equal(f.crons().length, 2);
+
+  // Zero secrets persisted in $persistentStore!
+  const persisted = JSON.stringify([...f.store]);
+  for (const secret of ["p1", "p2", "new.thermo", "SESSDATA=s1", "bd123", "v2a2", BASE_ARGS.token]) {
+    assert.ok(!persisted.includes(secret), `secret leaked in store: ${secret}`);
+  }
+});
+
+test("disabled platform performs zero network calls and reset clears all platform caches", async () => {
+  const f = fixture({
+    args: { quark_enabled: false },
+    request: { url: "https://pan.quark.cn/account/info", headers: { Cookie: "__pus=a; __puus=b" } }
+  });
+  await sync.run(f.ctx);
+  assert.equal(f.calls.length, 0);
+
+  f.ctx.request = null;
+  f.ctx.scriptName = "Arcadia：清除本机全部去重记录";
+  const cfg = sync.config(BASE_ARGS);
+  f.store.set(cfg.slotKey("QUARK_COOKIE"), '{"fingerprint":"x"}');
+  f.store.set(cfg.baseKey + ":setup", '{"at":1}');
+  await sync.run(f.ctx);
+  assert.equal(f.store.has(cfg.slotKey("QUARK_COOKIE")), false);
+  assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
+  assert.match(f.notifications[0], /已清除本机 5 个平台/);
+});

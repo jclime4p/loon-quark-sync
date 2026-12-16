@@ -41,7 +41,7 @@ test("buildPlugin replaces all script targets for remote HTTPS and --local modes
     assert.equal((localPlugin.match(/script\("scripts\/quark-sync\.js",/g) || []).length, 3);
 
     const thermoAll = resolveScriptTarget(["--plugin", "all", "--local"]);
-    assert.equal(thermoAll.targets.length, 2);
+    assert.equal(thermoAll.targets.length, 3);
     const allOut = path.join(tmpDir, "all");
     for (const item of thermoAll.targets) {
       const built = buildPlugin({ plugin: item.plugin, outDir: allOut, scriptTarget: item.scriptTarget });
@@ -51,6 +51,8 @@ test("buildPlugin replaces all script targets for remote HTTPS and --local modes
     }
     const thermoPlugin = fs.readFileSync(path.join(allOut, "thermo-sync.plugin"), "utf8");
     assert.equal((thermoPlugin.match(/script\("thermo-sync\.js",/g) || []).length, 4);
+    const arcadiaPlugin = fs.readFileSync(path.join(allOut, "arcadia-sync.plugin"), "utf8");
+    assert.equal((arcadiaPlugin.match(/script\("arcadia-sync\.js",/g) || []).length, 8);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

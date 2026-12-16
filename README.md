@@ -1,17 +1,34 @@
-# Loon 凭据同步 & Arcadia 多平台自动签到套件
+# Loon 一体化凭据同步 & Arcadia 自动签到套件
 
-版本：0.4.0。支持 iPhone Loon 自动同步 **夸克网盘** 与 **赛默飞图书馆** 凭据至 Arcadia，并内置 7 个零依赖、单文件可独立运行的 Arcadia 服务端自动签到脚本及统一聚合入口（赛默飞原生支持多账号并发托管与持久化 ID 去重）。
+版本：0.5.0。**一台手机只需在 Loon 填一次 Arcadia 地址与令牌**，即可按需开启夸克 / 赛默飞 / B 站 / 贴吧 / V2EX 自动抓凭据，并自动在 Arcadia 创建「每日自动更新仓库」与「每日多平台自动签到」定时任务；签到异常自动推送到手机（支持 Bark / Arcadia 消息中心 / Telegram / Webhook），全程无需再登录电脑后台折腾。
 
-**已完成代码和 59 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
+**已完成代码和 65 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
+
+## 快速上手（推荐：一体化零电脑后台方案）
+
+1. 在 Arcadia「个人设置 → 令牌管理」新建一个令牌，勾选权限：`env:query`、`env:manage`、`cron:query`、`cron:manage`。
+2. 在 iPhone 导入一体化插件（二选一）：
+   - [在 iPhone 中打开 Loon 并导入一体化插件](https://www.nsloon.com/openloon/import?plugin=https%3A%2F%2Fraw.githubusercontent.com%2Fjclime4p%2Floon-quark-sync%2Fmain%2Farcadia-sync.plugin)
+   - 插件原始地址：`https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.plugin`
+3. 在插件参数里**只填一次**：
+   - **Arcadia 地址**：你的 HTTPS 面板地址（例如 `https://arcadia.你的域名.com:15678`）
+   - **Arcadia 令牌**：第 1 步生成的令牌
+   - **Bark 告警地址（可选）**：例如 `https://api.day.app/你的Key`（签到出错自动推送到 iPhone）
+4. 点运行插件里的 **「Arcadia：一键初始化任务并测试连接」**：
+   - 自动验证 Arcadia 连通性并同步 `BARK_URL`
+   - 自动在 Arcadia 创建两条定时任务（无需手动 `git clone`/`git pull`，也无需手动加 cron）：
+     - `自动更新签到仓库（loon-quark-sync）`（每天 08:05 自动 `git clone` / `git pull --ff-only`）
+     - `多平台每日自动签到（loon-quark-sync）`（默认每天 08:15 自动执行 `checkin-all.cjs`，可在 Loon 参数里改 Cron）
+5. 按需打开想要采集的平台开关（夸克 / 赛默飞 / B 站 / 贴吧 / V2EX），在手机上打开对应网页或小程序一次即可。多台手机跑多账号时，只需把对应平台环境变量名改成 `THERMO_TOKEN_2` 等不同槽位。
 
 ## 包含文件
 
 | 文件 | 放在哪里 | 用途 |
 | --- | --- | --- |
-| `quark-sync.plugin` | Loon | 夸克参数界面、采集规则、连接测试与重置入口、MITM 域名 |
-| `quark-sync.js` | Loon 本地脚本或静态托管 | 验证夸克 Cookie、响应轮换同步、去重、连接测试 |
-| `thermo-sync.plugin` | Loon | 赛默飞小程序抓 Token、会员响应补记、连接测试、MITM 域名 |
-| `thermo-sync.js` | Loon 本地脚本或静态托管 | 验证赛默飞 Bearer Token、多槽位同步至 Arcadia、去重 |
+| `arcadia-sync.plugin` | Loon（**推荐主插件**） | 一体化配置：只填一次地址和令牌，管理 5 大平台采集与自动建定时任务 |
+| `arcadia-sync.js` | Loon 本地脚本或静态托管 | 一体化凭据验证同步、Bark 同步与 Arcadia 定时任务自动托管 |
+| `quark-sync.plugin` / `quark-sync.js` | Loon（单平台兼容版） | 夸克独立采集同步插件 |
+| `thermo-sync.plugin` / `thermo-sync.js` | Loon（单平台兼容版） | 赛默飞独立采集同步插件 |
 | `quark-checkin.cjs` | Arcadia | 夸克网盘容量签到（零依赖，可单文件独立运行） |
 | `scripts/thermo-checkin.cjs` | Arcadia | 赛默飞图书馆多账号每日积分签到 + 持久化 ID 去重（零依赖） |
 | `scripts/alipan-checkin.cjs` | Arcadia | 阿里云盘每日签到与奖励领取（零依赖，可单文件独立运行） |
@@ -19,8 +36,8 @@
 | `scripts/tieba-checkin.cjs` | Arcadia | 百度贴吧关注贴吧错峰签到（零依赖，可单文件独立运行） |
 | `scripts/skland-checkin.cjs` | Arcadia | 森空岛（明日方舟）HMAC 签名签到（零依赖，可单文件独立运行） |
 | `scripts/v2ex-checkin.cjs` | Arcadia | V2EX 每日登录奖励领取与复核（零依赖，可单文件独立运行） |
-| `checkin-all.cjs` | Arcadia | 统一聚合签到入口：自动发现已配置环境变量并错峰执行 |
-| `tools/build-plugin.cjs` | 电脑，可选 | 生成远程托管或本地测试版插件文件（支持 `--plugin quark\|thermo\|all`） |
+| `checkin-all.cjs` | Arcadia | 统一聚合签到入口：自动发现已配置平台、错峰执行、失败自动推送通知 |
+| `tools/build-plugin.cjs` | 电脑，可选 | 生成远程托管或本地测试版插件（支持 `--plugin arcadia\|quark\|thermo\|all`） |
 
 ## 1. 准备 Arcadia
 
@@ -155,17 +172,23 @@ node scripts/thermo-checkin.cjs --env THERMO_TOKEN_2 --check
 | 森空岛（明日方舟） | `scripts/skland-checkin.cjs` | `SKLAND_TOKEN` | 登录森空岛网页后访问 `https://web-api.skland.com/account/info/hg` 取得的 `content` token | `--check` `--env` `--json` |
 | V2EX | `scripts/v2ex-checkin.cjs` | `V2EX_COOKIE` | 网页登录 V2EX 后的 Cookie（含 `A2`） | `--check` `--env` `--json` |
 
-### 统一聚合运行（推荐）
+### 统一聚合运行与异常通知
 
-在 Arcadia 配置好需要的环境变量（未配置的平台会自动跳过），然后设置一条每日定时任务即可：
+在 Arcadia 配置好需要的环境变量（或通过 `arcadia-sync.plugin` 自动同步），每天由自动创建的定时任务运行 `checkin-all.cjs`：
 
 ```text
 node checkin-all.cjs --list
 node checkin-all.cjs --check
 node checkin-all.cjs
-node checkin-all.cjs --only quark,alipan,bilibili
+node checkin-all.cjs --only quark,thermo,bilibili
 node checkin-all.cjs --skip v2ex --delay-ms 2000 --json
 ```
+
+异常推送通知（零依赖，默认仅在有平台/账号失败时推送；设置 `NOTIFY_ON_SUCCESS=true` 或传 `--notify-always` 可每日推送汇总）：
+- **Bark（推荐 iPhone）**：设置 `BARK_URL`（如 `https://api.day.app/你的Key`，可直接在 Loon 一体化插件参数里填写自动同步）
+- **Arcadia 消息中心**：设置 `ARCADIA_NOTIFY_TOKEN`（自动发往本地 `http://127.0.0.1:5678/api/open/message/v1/create`，按 Arcadia 后台告警规则转发至企微/钉钉/Telegram）
+- **Telegram Bot**：设置 `TG_BOT_TOKEN` + `TG_CHAT_ID`
+- **通用 Webhook**：设置 `NOTIFY_WEBHOOK_URL`（HTTPS POST JSON）
 
 安全与风控约定：
 - 所有脚本均使用内置 `fetch` / `node:crypto`，零第三方依赖、强制 HTTPS，不打印任何 Cookie/Token/响应原文。
@@ -212,7 +235,7 @@ node checkin-all.cjs --skip v2ex --delay-ms 2000 --json
 node --test tests/*.test.cjs
 ```
 
-测试使用虚构 Cookie/Token、内存存储和模拟 HTTP，不需要真实账号。覆盖夸克与赛默飞 Loon 同步（含会员响应补记、多槽位与连接测试）、赛默飞多账号签到与持久化 ID 去重、阿里云盘、哔哩哔哩、百度贴吧、森空岛 HMAC-SHA256+MD5 签名、V2EX 领取与风控拦截、统一聚合调度器、构建工具和插件/脚本正则一致性（共 59 项测试）。测试通过不能证明手机抓取接口或真实各平台服务可用。
+测试使用虚构 Cookie/Token、内存存储和模拟 HTTP，不需要真实账号。覆盖一体化 Loon 同步与自动建任务、夸克与赛默飞同步、赛默飞多账号签到与持久化 ID 去重、阿里云盘、哔哩哔哩、百度贴吧、森空岛 HMAC-SHA256+MD5 签名、V2EX 领取与风控拦截、统一聚合调度与多通道异常通知、构建工具和插件/脚本正则一致性（共 65 项测试）。测试通过不能证明手机抓取接口或真实各平台服务可用。
 
 协议参考（核对日期 2026-09-17）：
 

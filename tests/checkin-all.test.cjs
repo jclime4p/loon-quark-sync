@@ -91,3 +91,43 @@ test("checkin-all auto-detects THERMO_TOKEN_* prefix accounts without bare THERM
   assert.equal(report.failedCount, 0);
   assert.match(report.results[0].message, /321/);
 });
+
+test("sendNotifications notifies only on failure by default, supports Bark/Arcadia/Telegram/Webhook and blocks external HTTP", async () => {
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url, ...opts });
+    return { ok: true, status: 200 };
+  };
+
+  const okReport = { okCount: 1, failedCount: 0, skippedCount: 0, results: [{ name: "夸克网盘", status: "ok", message: "成功" }] };
+  const skipped = await runner.sendNotifications(okReport, { env: { BARK_URL: "https://api.day.app/FakeKey" }, fetchImpl });
+  assert.deepEqual(skipped.sent, []);
+  assert.equal(calls.length, 0);
+
+  const failReport = {
+    okCount: 1,
+    failedCount: 1,
+    skippedCount: 0,
+    results: [
+      { name: "夸克网盘", status: "ok", message: "成功" },
+      { name: "赛默飞图书馆", status: "failed", message: "认证失效" }
+    ]
+  };
+  const res = await runner.sendNotifications(failReport, {
+    env: {
+      BARK_URL: "https://api.day.app/FakeKey",
+      ARCADIA_NOTIFY_TOKEN: "arc-tok",
+      TG_BOT_TOKEN: "tg-tok",
+      TG_CHAT_ID: "12345",
+      NOTIFY_WEBHOOK_URL: "http://evil.example/insecure"
+    },
+    fetchImpl
+  });
+  assert.deepEqual(res.sent, ["bark", "arcadia", "telegram"]);
+  assert.equal(res.errors.length, 1);
+  assert.equal(res.errors[0].channel, "webhook");
+  assert.equal(calls[0].url, "https://api.day.app/FakeKey");
+  assert.equal(calls[1].url, "http://127.0.0.1:5678/api/open/message/v1/create");
+  assert.equal(calls[1].headers["api-token"], "arc-tok");
+  assert.match(calls[0].body, /赛默飞图书馆.*认证失效/);
+});
