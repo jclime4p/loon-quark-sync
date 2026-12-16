@@ -1,11 +1,11 @@
 {
   "name": "loon-quark-sync",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Personal Loon Quark cookie sync and Arcadia zero-dependency check-in scripts",
+  "description": "Personal Loon credential sync (Quark & Thermo) and Arcadia zero-dependency check-in scripts",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "build:local": "node tools/build-plugin.cjs --local",
+    "build:local": "node tools/build-plugin.cjs --plugin all --local",
     "checkin:all": "node checkin-all.cjs",
     "checkin:check": "node checkin-all.cjs --check"
   },

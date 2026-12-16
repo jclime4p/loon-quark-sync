@@ -78,3 +78,16 @@ test("checkin-all treats explicitly requested (--only) unconfigured provider as 
   assert.equal(report.okCount, 0);
   assert.match(report.results[0].message, /未配置环境变量 QUARK_COOKIE/);
 });
+
+test("checkin-all auto-detects THERMO_TOKEN_* prefix accounts without bare THERMO_TOKEN", async () => {
+  const report = await runner.runAll({
+    env: { THERMO_TOKEN_2: "Bearer mock-thermo-2" },
+    only: new Set(["thermo"]),
+    checkOnly: true,
+    delayMs: 0,
+    fetchImpl: async () => ({ status: 200, text: async () => JSON.stringify({ code: 200, data: { integral: 321 } }) })
+  });
+  assert.equal(report.okCount, 1);
+  assert.equal(report.failedCount, 0);
+  assert.match(report.results[0].message, /321/);
+});

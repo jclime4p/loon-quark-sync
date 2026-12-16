@@ -6,3 +6,5 @@ research/
 .env.*
 cookies*
 *.log
+.thermo-state.json
+*.state.json

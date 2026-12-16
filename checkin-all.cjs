@@ -1,6 +1,7 @@
 /* Unified Arcadia check-in runner. Node.js >= 18, zero npm dependencies. */
 "use strict";
 const quark = require("./quark-checkin.cjs");
+const thermo = require("./scripts/thermo-checkin.cjs");
 const alipan = require("./scripts/alipan-checkin.cjs");
 const bilibili = require("./scripts/bilibili-checkin.cjs");
 const tieba = require("./scripts/tieba-checkin.cjs");
@@ -17,6 +18,26 @@ const PROVIDERS = [
     overrideEnv: "QUARK_ENV_NAME",
     run: ({ secret, checkOnly, fetchImpl, envName }) => quark.checkin({ cookie: secret, checkOnly, fetchImpl, envName }),
     format: quark.formatSummaryLine
+  },
+  {
+    id: "thermo",
+    name: "赛默飞图书馆",
+    defaultEnv: "THERMO_TOKEN",
+    overrideEnv: "THERMO_ENV_NAME",
+    isConfigured: (env, envName) => {
+      if (!env) return false;
+      if (typeof env[envName] === "string" && env[envName].trim()) return true;
+      const prefix = envName + "_";
+      return Object.keys(env).some(k => k.startsWith(prefix) && ENV_NAME_RE.test(k) && typeof env[k] === "string" && env[k].trim());
+    },
+    run: async ({ env, checkOnly, fetchImpl, sleepImpl, envName }) => {
+      const report = await thermo.checkin({ env, envName, scanPrefix: true, checkOnly, fetchImpl, sleepImpl });
+      if (report.failedCount > 0) {
+        throw new Error(thermo.formatSummaryLine(report));
+      }
+      return report;
+    },
+    format: thermo.formatSummaryLine
   },
   {
     id: "alipan",
@@ -152,7 +173,10 @@ async function runAll({
     }
 
     const secret = env ? env[envName] : undefined;
-    const configured = typeof secret === "string" && secret.trim() !== "";
+    const configured = typeof provider.isConfigured === "function"
+      ? provider.isConfigured(env, envName)
+      : (typeof secret === "string" && secret.trim() !== "");
+
     if (!configured) {
       if (only && only.has(provider.id)) {
         results.push({
@@ -178,7 +202,7 @@ async function runAll({
     ranCount++;
 
     try {
-      const detail = await provider.run({ secret, checkOnly, fetchImpl, sleepImpl, envName });
+      const detail = await provider.run({ env, secret, checkOnly, fetchImpl, sleepImpl, envName });
       results.push({
         id: provider.id,
         name: provider.name,
@@ -224,7 +248,7 @@ function formatReport(report) {
 }
 
 const USAGE = [
-  "用法：node checkin-all.cjs [--check] [--only quark,bilibili] [--skip v2ex] [--delay-ms 1500] [--json] [--list]",
+  "用法：node checkin-all.cjs [--check] [--only quark,thermo] [--skip v2ex] [--delay-ms 1500] [--json] [--list]",
   "支持平台：" + PROVIDERS.map(p => `${p.id}(${p.defaultEnv})`).join("、")
 ].join("\n");
 

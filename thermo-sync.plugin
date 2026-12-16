@@ -1,0 +1,22 @@
+#!name = 赛默飞凭据同步 · Arcadia
+#!desc = 在赛默飞「色谱质谱应用图书馆」小程序抓取 Bearer Token，验证会员接口后同步至自己的 Arcadia；多账号可在不同手机填 THERMO_TOKEN、THERMO_TOKEN_2 等不同变量名，由服务器定时执行多账号签到。
+#!author = jclime4p
+#!homepage = https://github.com/jclime4p/loon-quark-sync
+#!loon_version = 3.5.1(983)
+
+[Argument]
+enabled = switch,false,type=boolean,tag=开启赛默飞采集
+server = input,"",type=string,tag=Arcadia 地址,desc=填写自己的 HTTPS 面板地址或以 /api/open 结尾的地址
+token = input,"",type=string,tag=Arcadia 令牌,desc=仅需 env:query 与 env:manage 权限；不要分享带参数的配置
+env_name = input,"THERMO_TOKEN",type=string,tag=环境变量名,desc=多账号请分别配置为 THERMO_TOKEN、THERMO_TOKEN_2 等不同槽位
+notify = switch,true,type=boolean,tag=同步结果通知
+cooldown = input,60,type=number,tag=尝试间隔（秒）,desc=失败后再次打开小程序触发重试；范围 30 至 3600
+
+[Script]
+request if ${url} ~= /^https:\/\/cmdebook\.thermofisher\.com\.cn(?::443)?\/weixin\//i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/thermo-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with enable=${enabled}, tag="赛默飞凭据同步", timeout=15
+response if ${url} ~= /^https:\/\/cmdebook\.thermofisher\.com\.cn(?::443)?\/weixin\/member\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/thermo-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with enable=${enabled}, requires_body=true, tag="赛默飞凭据补记", timeout=15
+generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/thermo-sync.js", {${server}, ${token}, ${env_name}, ${notify}}) with tag="赛默飞：测试 Arcadia 连接与状态", timeout=15
+generic then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/thermo-sync.js", {${enabled}, ${server}, ${token}, ${env_name}, ${notify}, ${cooldown}}) with tag="赛默飞：清除去重记录后重新采集", timeout=15
+
+[Mitm]
+hostname = cmdebook.thermofisher.com.cn

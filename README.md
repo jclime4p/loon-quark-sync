@@ -1,23 +1,26 @@
-# 夸克凭据同步 & Arcadia 多平台自动签到套件
+# Loon 凭据同步 & Arcadia 多平台自动签到套件
 
-版本：0.3.0（单账号联调版）。支持 iPhone Loon 自动同步夸克凭据至 Arcadia，并内置 6 个零依赖、单文件可独立运行的 Arcadia 服务端自动签到脚本及统一聚合入口。
+版本：0.4.0。支持 iPhone Loon 自动同步 **夸克网盘** 与 **赛默飞图书馆** 凭据至 Arcadia，并内置 7 个零依赖、单文件可独立运行的 Arcadia 服务端自动签到脚本及统一聚合入口（赛默飞原生支持多账号并发托管与持久化 ID 去重）。
 
-**已完成代码和 46 项模拟测试，尚未通过 iPhone Loon、真实 Arcadia 或真实各平台账号联调。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
+**已完成代码和 59 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
 
 ## 包含文件
 
 | 文件 | 放在哪里 | 用途 |
 | --- | --- | --- |
-| `quark-sync.plugin` | Loon | 参数界面、采集规则、连接测试与重置入口、MITM 域名 |
-| `quark-sync.js` | Loon 本地脚本或自己的静态托管 | 验证 Cookie、响应 Cookie 轮换同步、去重、连接测试 |
+| `quark-sync.plugin` | Loon | 夸克参数界面、采集规则、连接测试与重置入口、MITM 域名 |
+| `quark-sync.js` | Loon 本地脚本或静态托管 | 验证夸克 Cookie、响应轮换同步、去重、连接测试 |
+| `thermo-sync.plugin` | Loon | 赛默飞小程序抓 Token、会员响应补记、连接测试、MITM 域名 |
+| `thermo-sync.js` | Loon 本地脚本或静态托管 | 验证赛默飞 Bearer Token、多槽位同步至 Arcadia、去重 |
 | `quark-checkin.cjs` | Arcadia | 夸克网盘容量签到（零依赖，可单文件独立运行） |
+| `scripts/thermo-checkin.cjs` | Arcadia | 赛默飞图书馆多账号每日积分签到 + 持久化 ID 去重（零依赖） |
 | `scripts/alipan-checkin.cjs` | Arcadia | 阿里云盘每日签到与奖励领取（零依赖，可单文件独立运行） |
 | `scripts/bilibili-checkin.cjs` | Arcadia | B 站直播 + 漫画签到（零依赖，可单文件独立运行） |
 | `scripts/tieba-checkin.cjs` | Arcadia | 百度贴吧关注贴吧错峰签到（零依赖，可单文件独立运行） |
 | `scripts/skland-checkin.cjs` | Arcadia | 森空岛（明日方舟）HMAC 签名签到（零依赖，可单文件独立运行） |
 | `scripts/v2ex-checkin.cjs` | Arcadia | V2EX 每日登录奖励领取与复核（零依赖，可单文件独立运行） |
 | `checkin-all.cjs` | Arcadia | 统一聚合签到入口：自动发现已配置环境变量并错峰执行 |
-| `tools/build-plugin.cjs` | 电脑，可选 | 生成远程托管或本地测试版插件文件 |
+| `tools/build-plugin.cjs` | 电脑，可选 | 生成远程托管或本地测试版插件文件（支持 `--plugin quark\|thermo\|all`） |
 
 ## 1. 准备 Arcadia
 
@@ -110,13 +113,42 @@ node quark-checkin.cjs --check --json
 
 签到脚本执行：查询状态 → 未签到则提交一次 → 再查状态确认。成功后会输出今日签到结果、容量奖励、周期进度、已用/总容量与会员等级摘要（支持 `--json` 结构化输出，不含 Cookie 原文）。网络错误、业务错误和响应结构变化会以非零退出码结束。没有自动高频重试、抽奖、广告任务或文件操作。结果写到任务日志，可在 Arcadia 配置你已有的任务通知。
 
-## 5. 其他内置自动签到脚本（Arcadia Node.js 18+）
+## 5. 赛默飞图书馆（Loon 抓 Token → Arcadia 多账号签到）
 
-项目同时收录了 2025–2026 社区中协议清晰、收益稳定、无需验证码绕过、零 npm 依赖的 5 个高价值自动签到脚本。每个脚本均可**单文件复制到 Arcadia 独立运行**，也可整库订阅后用 `checkin-all.cjs` 一条定时任务统一调度。
+### 在 iPhone Loon 安装赛默飞同步插件
+
+- [在 iPhone 中打开 Loon 并导入赛默飞同步插件](https://www.nsloon.com/openloon/import?plugin=https%3A%2F%2Fraw.githubusercontent.com%2Fjclime4p%2Floon-quark-sync%2Fmain%2Fthermo-sync.plugin)
+- [赛默飞插件原始地址](https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/thermo-sync.plugin)
+
+配置步骤：
+1. 填写与夸克相同的 **Arcadia 地址**（HTTPS）和 **Arcadia 令牌**（`env:query`、`env:manage`）。
+2. **多账号配置**：
+   - 第 1 台手机 / 主号：环境变量名填 `THERMO_TOKEN`（默认）。
+   - 第 2 台手机 / 副号：环境变量名填 `THERMO_TOKEN_2`（可继续 `THERMO_TOKEN_3`、`THERMO_TOKEN_B` 等）。
+   - 若手动管理，也可在同一个 `THERMO_TOKEN` 变量中用换行或 `&&` 分隔多个 Token，支持 `备注#Bearer xxx` 格式。
+3. 运行插件内 **「赛默飞：测试 Arcadia 连接与状态」** 确认无误后，开启 **「开启赛默飞采集」**。
+4. 打开微信「色谱质谱应用图书馆」小程序进入「我的」页面，收到同步成功通知即可（插件同时含 `/weixin/member` 响应补记规则）。
+
+### 在 Arcadia 运行多账号赛默飞签到
+
+```text
+node scripts/thermo-checkin.cjs --check
+node scripts/thermo-checkin.cjs
+node scripts/thermo-checkin.cjs --env THERMO_TOKEN_2 --check
+```
+
+- 默认自动扫描 `THERMO_TOKEN` 及所有 `THERMO_TOKEN_*` 环境变量，按序独立执行，单个账号过期不阻断其余账号。
+- 每周自动刷新一次全量应用/产品 ID 池，并将目录池与**按账号哈希隔离的已用 ID 记录**持久化到 `scripts/.thermo-state.json`（不写入任何明文 Token，可通过 `--state-file` 或 `THERMO_STATE_FILE` 自定义路径）。
+- 完整保留 9 项每日积分场景（登录、分享 7 天窗口去重、浏览 PDF、收藏、5 次浏览）、重复提示自动换 ID 重试（最多 8 次）与防风控随机延时。
+
+## 6. 其他内置自动签到脚本（Arcadia Node.js 18+）
+
+项目同时收录了 2025–2026 社区中协议清晰、收益稳定、无需验证码绕过、零 npm 依赖的多个高价值自动签到脚本。每个脚本均可**单文件复制到 Arcadia 独立运行**，也可整库订阅后用 `checkin-all.cjs` 一条定时任务统一调度。
 
 | 平台 | 脚本文件 | 默认环境变量 | 关键凭据与获取方式 | 支持参数 |
 | --- | --- | --- | --- | --- |
 | 夸克网盘 | `quark-checkin.cjs` | `QUARK_COOKIE` | Loon 自动同步或网页 Cookie（含 `__pus`、`__puus`） | `--check` `--env` `--json` |
+| 赛默飞图书馆 | `scripts/thermo-checkin.cjs` | `THERMO_TOKEN` / `THERMO_TOKEN_*` | Loon 自动同步或小程序 Bearer Token（支持多账号） | `--check` `--env` `--no-scan` `--state-file` `--delay-ms` `--json` |
 | 阿里云盘 | `scripts/alipan-checkin.cjs` | `ALIPAN_REFRESH_TOKEN` | 网页登录阿里云盘后在控制台执行 `JSON.parse(localStorage.token).refresh_token` | `--check` `--claim-all` `--env` `--json` |
 | 哔哩哔哩 | `scripts/bilibili-checkin.cjs` | `BILIBILI_COOKIE` | 网页登录 B 站后的 Cookie（含 `SESSDATA`、`bili_jct`），覆盖直播与漫画签到 | `--check` `--no-live` `--no-manga` `--env` `--json` |
 | 百度贴吧 | `scripts/tieba-checkin.cjs` | `TIEBA_COOKIE` | 网页登录贴吧后的完整 Cookie 或裸 `BDUSS` 值 | `--check` `--max 50` `--delay-ms 800` `--env` `--json` |
@@ -177,10 +209,10 @@ node checkin-all.cjs --skip v2ex --delay-ms 2000 --json
 ## 开发与验证
 
 ```powershell
-node --test tests/sync.test.cjs tests/checkin.test.cjs tests/build.test.cjs tests/extra-checkins.test.cjs tests/checkin-all.test.cjs
+node --test tests/*.test.cjs
 ```
 
-测试使用虚构 Cookie/Token、内存存储和模拟 HTTP，不需要真实账号。覆盖夸克同步与签到、阿里云盘、哔哩哔哩、百度贴吧、森空岛 HMAC-SHA256+MD5 签名、V2EX 领取与风控拦截、统一聚合调度器、构建工具和插件/脚本正则一致性（共 46 项测试）。测试通过不能证明手机抓取接口或真实各平台服务可用。
+测试使用虚构 Cookie/Token、内存存储和模拟 HTTP，不需要真实账号。覆盖夸克与赛默飞 Loon 同步（含会员响应补记、多槽位与连接测试）、赛默飞多账号签到与持久化 ID 去重、阿里云盘、哔哩哔哩、百度贴吧、森空岛 HMAC-SHA256+MD5 签名、V2EX 领取与风控拦截、统一聚合调度器、构建工具和插件/脚本正则一致性（共 59 项测试）。测试通过不能证明手机抓取接口或真实各平台服务可用。
 
 协议参考（核对日期 2026-09-17）：
 
