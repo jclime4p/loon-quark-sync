@@ -141,15 +141,43 @@ test("one-tap init syncs BARK_URL, creates single self-updating checkin cron tas
   assert.match(f.notifications[1], /更新 1 个/);
 });
 
-test("background capture from Phone 2 never overwrites Phone 1's existing cron schedule", async () => {
+test("background HTTP capture NEVER calls /cron/v1/* endpoints (pure capture only)", async () => {
   const f = fixture({
     args: { checkin_cron: "15 13 * * *", thermo_env: undefined },
-    crons: [{ id: 2, name: sync.CHECKIN_TASK_NAME, cron: "15 10 * * *", shell: 'if [ -d "/arcadia/scripts/loon-quark-sync/.git" ]; then git -C "/arcadia/scripts/loon-quark-sync" pull --ff-only || true; else git clone --depth 1 "https://github.com/jclime4p/loon-quark-sync.git" "/arcadia/scripts/loon-quark-sync"; fi && node "/arcadia/scripts/loon-quark-sync/checkin-all.cjs"', active: 1 }],
+    crons: [{ id: 2, name: sync.CHECKIN_TASK_NAME, cron: "15 10 * * *", shell: "keep", active: 1 }],
     request: { url: "https://cmdebook.thermofisher.com.cn/weixin/app/list", headers: { Authorization: "Bearer phone2.tok" } }
   });
   await sync.run(f.ctx);
   assert.equal(f.crons()[0].cron, "15 10 * * *");
-  assert.equal(f.calls.filter(c => c.url.endsWith("/cron/v1/update")).length, 0);
+  assert.equal(f.calls.filter(c => c.url.includes("/cron/v1/")).length, 0);
+});
+
+test("re-login after token expiry updates the SAME bound slot in place without leaving orphan variables", async () => {
+  const store = new Map();
+  const f = fixture({
+    store,
+    args: { thermo_env: undefined, auto_setup: false },
+    request: {
+      url: "https://cmdebook.thermofisher.com.cn/weixin/app/list",
+      headers: { Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJsb2dpbl93ZWl4aW5fdXNlcl9rZXkiOiJ1dWlkLTEifQ.sig1" }
+    }
+  });
+  await sync.run(f.ctx);
+  assert.equal(f.envs.size, 1);
+  const [slotName] = [...f.envs.keys()];
+  assert.match(slotName, /^THERMO_TOKEN_[A-F0-9]{6}$/);
+
+  // Simulate token expiry and re-login later with a completely different JWT UUID!
+  f.advance(61000);
+  f.ctx.request = {
+    url: "https://cmdebook.thermofisher.com.cn/weixin/app/list",
+    headers: { Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJsb2dpbl93ZWl4aW5fdXNlcl9rZXkiOiJ1dWlkLTIifQ.sig2" }
+  };
+  await sync.run(f.ctx);
+  // Still exactly 1 env var in Arcadia — updated in place!
+  assert.equal(f.envs.size, 1);
+  assert.ok(f.envs.get(slotName).value.endsWith(".sig2"));
+  assert.match(f.notifications[1], new RegExp("已覆盖更新到 " + slotName));
 });
 
 test("6 concurrent cold-start requests create only 1 deterministic THERMO_TOKEN_* variable", async () => {
@@ -248,7 +276,8 @@ test("captures and syncs all 5 platforms with single Arcadia config, seamlessly 
     assert.ok(f.envs.get(item.env).value.includes(item.contains), `expected ${item.env} synced`);
   }
 
-  assert.equal(f.crons().length, 1);
+  // HTTP capture never touches cron endpoints (only manual init manages cron).
+  assert.equal(f.crons().length, 0);
 
   const persisted = JSON.stringify([...f.store]);
   for (const secret of ["p1", "p2", "new.thermo", "SESSDATA=s1", "bd123", "v2a2", BASE_ARGS.token]) {

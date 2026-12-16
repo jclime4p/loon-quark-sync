@@ -3,6 +3,7 @@
   "use strict";
   var OWNER = "loon-arcadia-sync:v1";
   var ACCEPTED_OWNERS = [OWNER, "loon-quark-sync:v1", "loon-thermo-sync:v1"];
+  var DEVICE_ID_KEY = "loon-arcadia-sync:v1:device-id";
   var REPO_URL = "https://github.com/jclime4p/loon-quark-sync.git";
   var REPO_DIR = "/arcadia/scripts/loon-quark-sync";
   var CRON_TAG = "loon-arcadia-sync";
@@ -15,7 +16,6 @@
   var MAX_HTTP_TIMEOUT_MS = 4000;
   var MIN_HTTP_TIMEOUT_MS = 1000;
   var DEDUPE_TTL_MS = 86400000;
-  var SETUP_TTL_MS = 86400000;
 
   var UA_MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
   var UA_WX = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN";
@@ -197,11 +197,26 @@
     return "tok:" + token;
   }
 
-  function deterministicSlotEnv(platform, cfg, accountIdentity) {
+  function deterministicSlotEnv(platform, cfg, accountIdentity, readFn, writeFn, deviceInfo) {
     if (cfg.explicitEnvs[platform.id]) return cfg.explicitEnvs[platform.id];
     if (cfg.deviceSuffix) return platform.defaultEnv + "_" + cfg.deviceSuffix;
-    var suffix = sha256(platform.id + ":" + String(accountIdentity)).slice(0, 6).toUpperCase();
-    return platform.defaultEnv + "_" + suffix;
+
+    var boundKey = cfg.platformKey(platform.id) + ":bound-env";
+    var boundEnv = "";
+    try { boundEnv = String(readFn(boundKey) || "").trim(); } catch (_) {}
+    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(boundEnv) &&
+        (boundEnv === platform.defaultEnv || boundEnv.indexOf(platform.defaultEnv + "_") === 0)) {
+      return boundEnv;
+    }
+
+    var deviceId = "";
+    try { deviceId = String(readFn(DEVICE_ID_KEY) || "").trim(); } catch (_) {}
+    if (!/^[A-F0-9]{6}$/.test(deviceId)) {
+      // Deterministic on cold start (no Math.random), so concurrent requests compute the exact same ID!
+      deviceId = sha256(String(deviceInfo || "") + ":" + platform.id + ":" + String(accountIdentity)).slice(0, 6).toUpperCase();
+      try { writeFn(deviceId, DEVICE_ID_KEY); } catch (_) {}
+    }
+    return platform.defaultEnv + "_" + deviceId;
   }
 
   function parseCookieMap(raw, requiredKeys) {
@@ -782,28 +797,17 @@
         accountIdentity = extraMeta.cookieMap.A2;
       }
 
-      var targetEnvName = deterministicSlotEnv(platform, cfg, accountIdentity);
+      var targetEnvName = deterministicSlotEnv(platform, cfg, accountIdentity, ctx.read, ctx.write, ctx.deviceInfo);
       var upsertRes = await upsertArcadiaEnv(targetEnvName, platform.defaultEnv, rawValue, platform.id, alive);
 
-      var autoNote = "";
-      var setupCache = read(cfg.baseKey + ":setup");
-      var needAutoSetup = cfg.autoSetup && (!setupCache.at || now - setupCache.at >= SETUP_TTL_MS);
-      if (needAutoSetup && (TOTAL_BUDGET_MS - (ctx.now() - startedAt) > 3500)) {
-        try {
-          if (cfg.barkUrl) await upsertArcadiaEnv("BARK_URL", null, cfg.barkUrl, "bark", alive);
-          var ensured = await ensureCronTasks(alive, false);
-          if (ensured.ok && (ensured.created > 0 || ensured.updated > 0)) {
-            autoNote = "；已自动配置 Arcadia 定时任务";
-          } else if (!ensured.ok) {
-            autoNote = "；" + ensured.reason;
-          }
-        } catch (_) {}
-      }
-
       alive();
+      if (!cfg.explicitEnvs[platform.id] && !cfg.deviceSuffix) {
+        try { ctx.write(upsertRes.envName, pKey + ":bound-env"); } catch (_) {}
+      }
       write(pKey, { fingerprint: fingerprint, syncedAt: ctx.now(), attemptAt: now });
       if (upsertRes.status !== "unchanged" || !state.syncedAt) {
-        tell(platform.label + "凭据已验证并同步到 " + upsertRes.envName + autoNote);
+        var verb = upsertRes.status === "updated" ? "已覆盖更新到 " : "已同步到 ";
+        tell(platform.label + "凭据验证通过，" + verb + upsertRes.envName);
       }
     } catch (error) {
       if (ctx.active()) {
@@ -840,6 +844,7 @@
       normalizeDeviceSuffix: normalizeDeviceSuffix,
       PLATFORMS: PLATFORMS,
       OWNER: OWNER,
+      DEVICE_ID_KEY: DEVICE_ID_KEY,
       LEGACY_SYNC_TASK_NAME: LEGACY_SYNC_TASK_NAME,
       CHECKIN_TASK_NAME: CHECKIN_TASK_NAME
     };
@@ -861,6 +866,7 @@
       args: typeof $argument === "undefined" ? {} : $argument,
       request: isReq ? $request : null,
       response: isResp ? $response : null,
+      deviceInfo: typeof $loon === "string" ? $loon : "",
       scriptName: typeof $script !== "undefined" && $script && typeof $script.name === "string" ? $script.name : "",
       read: function (key) { return $persistentStore.read(key); },
       write: function (value, key) { return $persistentStore.write(value, key); },
