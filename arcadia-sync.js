@@ -7,10 +7,9 @@
   var REPO_URL = "https://github.com/jclime4p/loon-quark-sync.git";
   var REPO_DIR = "/arcadia/scripts/loon-quark-sync";
   var CRON_TAG = "loon-arcadia-sync";
-  var SYNC_REPO_TASK_NAME = "自动更新签到仓库（loon-quark-sync）";
+  var LEGACY_SYNC_TASK_NAME = "自动更新签到仓库（loon-quark-sync）";
   var CHECKIN_TASK_NAME = "多平台每日自动签到（loon-quark-sync）";
-  var SYNC_REPO_SHELL = 'if [ -d "' + REPO_DIR + '/.git" ]; then git -C "' + REPO_DIR + '" pull --ff-only; else git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi';
-  var CHECKIN_SHELL = 'if [ ! -f "' + REPO_DIR + '/checkin-all.cjs" ]; then git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && node "' + REPO_DIR + '/checkin-all.cjs"';
+  var CHECKIN_SHELL = 'if [ -d "' + REPO_DIR + '/.git" ]; then git -C "' + REPO_DIR + '" pull --ff-only || true; else git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && node "' + REPO_DIR + '/checkin-all.cjs"';
 
   var CONFIG_NOTICE_KEY = "loon-arcadia-sync:v1:config:notice";
   var TOTAL_BUDGET_MS = 13000;
@@ -494,52 +493,64 @@
       }
 
       var existingTasks = extractCronList(pageBody.result);
-      var desired = [
-        { name: SYNC_REPO_TASK_NAME, cron: "5 8 * * *", shell: SYNC_REPO_SHELL },
-        { name: CHECKIN_TASK_NAME, cron: cfg.checkinCron, shell: CHECKIN_SHELL }
-      ];
+      var spec = { name: CHECKIN_TASK_NAME, cron: cfg.checkinCron, shell: CHECKIN_SHELL };
+      var created = 0, updated = 0, ready = 0, cleaned = 0;
 
-      var created = 0, updated = 0, ready = 0;
-      for (var i = 0; i < desired.length; i++) {
-        var spec = desired[i];
-        var found = existingTasks.find(function (t) { return t && t.name === spec.name; });
-        if (!found) {
-          var createRes = await requestRaw(
-            "Arcadia",
-            "post",
-            cfg.base + "/cron/v1/create",
-            headers,
-            JSON.stringify({ name: spec.name, cron: spec.cron, shell: spec.shell, active: 1, tags: CRON_TAG }),
-            aliveCheck,
-            true
-          );
-          if (createRes.status === 401 || createRes.status === 403) {
-            return { ok: false, reason: "缺少 cron:manage 权限（未自动建任务）" };
-          }
-          var createBody;
-          try { createBody = JSON.parse(createRes.body); } catch (_) { return { ok: false, reason: "创建任务返回非 JSON" }; }
-          unwrap(createBody, false);
-          created++;
-        } else if (found.cron !== spec.cron || found.shell !== spec.shell) {
-          var updateRes = await requestRaw(
-            "Arcadia",
-            "post",
-            cfg.base + "/cron/v1/update",
-            headers,
-            JSON.stringify({ id: found.id, name: spec.name, cron: spec.cron, shell: spec.shell, active: found.active === 0 ? 0 : 1, tags: found.tags || CRON_TAG }),
-            aliveCheck,
-            true
-          );
-          var updateBody;
-          try { updateBody = JSON.parse(updateRes.body); } catch (_) { return { ok: false, reason: "更新任务返回非 JSON" }; }
-          unwrap(updateBody, false);
-          updated++;
-        } else {
-          ready++;
+      var found = existingTasks.find(function (t) { return t && t.name === spec.name; });
+      if (!found) {
+        var createRes = await requestRaw(
+          "Arcadia",
+          "post",
+          cfg.base + "/cron/v1/create",
+          headers,
+          JSON.stringify({ name: spec.name, cron: spec.cron, shell: spec.shell, active: 1, tags: CRON_TAG }),
+          aliveCheck,
+          true
+        );
+        if (createRes.status === 401 || createRes.status === 403) {
+          return { ok: false, reason: "缺少 cron:manage 权限（未自动建任务）" };
         }
+        var createBody;
+        try { createBody = JSON.parse(createRes.body); } catch (_) { return { ok: false, reason: "创建任务返回非 JSON" }; }
+        unwrap(createBody, false);
+        created++;
+      } else if (found.cron !== spec.cron || found.shell !== spec.shell) {
+        var updateRes = await requestRaw(
+          "Arcadia",
+          "post",
+          cfg.base + "/cron/v1/update",
+          headers,
+          JSON.stringify({ id: found.id, name: spec.name, cron: spec.cron, shell: spec.shell, active: found.active === 0 ? 0 : 1, tags: found.tags || CRON_TAG }),
+          aliveCheck,
+          true
+        );
+        var updateBody;
+        try { updateBody = JSON.parse(updateRes.body); } catch (_) { return { ok: false, reason: "更新任务返回非 JSON" }; }
+        unwrap(updateBody, false);
+        updated++;
+      } else {
+        ready++;
       }
+
+      // Clean up legacy separate repo-sync task if it was created by an earlier version.
+      var legacyTasks = existingTasks.filter(function (t) { return t && t.name === LEGACY_SYNC_TASK_NAME && t.id !== undefined; });
+      for (var j = 0; j < legacyTasks.length; j++) {
+        try {
+          var delRes = await requestRaw(
+            "Arcadia",
+            "post",
+            cfg.base + "/cron/v1/delete",
+            headers,
+            JSON.stringify({ id: legacyTasks[j].id }),
+            aliveCheck,
+            true
+          );
+          if (delRes.status >= 200 && delRes.status < 300) cleaned++;
+        } catch (_) {}
+      }
+
       write(cfg.baseKey + ":setup", { at: ctx.now(), cron: cfg.checkinCron });
-      return { ok: true, created: created, updated: updated, ready: ready };
+      return { ok: true, created: created, updated: updated, ready: ready, cleaned: cleaned };
     }
 
     try {
@@ -585,7 +596,8 @@
             if (cronStatus.created) ops.push("新建 " + cronStatus.created + " 个");
             if (cronStatus.updated) ops.push("更新 " + cronStatus.updated + " 个");
             if (cronStatus.ready) ops.push("就绪 " + cronStatus.ready + " 个");
-            summaryParts.push("定时任务(" + ops.join("/") + "，含自动拉库与每日签到)");
+            if (cronStatus.cleaned) ops.push("已清理旧拉库任务 " + cronStatus.cleaned + " 个");
+            summaryParts.push("定时任务(" + ops.join("/") + "，自动拉库并签到)");
           } else {
             summaryParts.push(cronStatus.reason);
           }
@@ -740,7 +752,7 @@
       DEVICE_ID_KEY: DEVICE_ID_KEY,
       PLATFORMS: PLATFORMS,
       OWNER: OWNER,
-      SYNC_REPO_TASK_NAME: SYNC_REPO_TASK_NAME,
+      LEGACY_SYNC_TASK_NAME: LEGACY_SYNC_TASK_NAME,
       CHECKIN_TASK_NAME: CHECKIN_TASK_NAME
     };
   }

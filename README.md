@@ -16,9 +16,8 @@
    - **Bark 告警地址（可选）**：例如 `https://api.day.app/你的Key`（签到出错自动推送到 iPhone）
 4. 点运行插件里的 **「Arcadia：一键初始化任务并测试连接」**：
    - 自动验证 Arcadia 连通性并同步 `BARK_URL`
-   - 自动在 Arcadia 创建两条定时任务（无需手动 `git clone`/`git pull`，也无需手动加 cron）：
-     - `自动更新签到仓库（loon-quark-sync）`（每天 08:05 自动 `git clone` / `git pull --ff-only`）
-     - `多平台每日自动签到（loon-quark-sync）`（默认每天 08:15 自动执行 `checkin-all.cjs`，可在 Loon 参数里改 Cron）
+   - 自动在 Arcadia 维护 **1 条定时任务**（无需手动 `git clone`/`git pull`，也无需手动加 cron）：
+     - `多平台每日自动签到（loon-quark-sync）`（默认每天 08:15，可在 Loon 参数里改 Cron；每次执行前自动 `git clone` 或 `git pull --ff-only`，拉取失败仍继续执行本地脚本，随后运行 `checkin-all.cjs`）
 5. 按需打开想要采集的平台开关（夸克 / 赛默飞 / B 站 / 贴吧 / V2EX），在手机上打开对应网页或小程序一次即可。**无需手动填写任何环境变量名**——每台手机会自动生成并持久化一个唯一槽位后缀（如 `THERMO_TOKEN_A3F91C`、`QUARK_COOKIE_A3F91C`），多台手机天然隔离不冲突；服务端 `checkin-all.cjs` 会自动扫描所有平台的前缀多账号槽位并去重执行（如需在面板方便认设备，也可填写可选的「设备标识」）。
 
 ## 包含文件

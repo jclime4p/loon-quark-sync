@@ -96,6 +96,11 @@ function fixture(options = {}) {
         crons = crons.map(c => c.id === payload.id ? { ...c, ...payload } : c);
         return { status: 200, headers: {}, body: JSON.stringify(good(true)) };
       }
+      if (url.endsWith("/cron/v1/delete")) {
+        const payload = JSON.parse(request.body);
+        crons = crons.filter(c => c.id !== payload.id);
+        return { status: 200, headers: {}, body: JSON.stringify(good(true)) };
+      }
       throw new Error("unexpected url " + url);
     }
   };
@@ -114,23 +119,26 @@ test("arcadia-sync.plugin regexes match arcadia-sync.js PLATFORMS and use explic
   assert.match(plugin, /^checkin_cron = input,"15 8 \* \* \*",type=string,/m);
 });
 
-test("one-tap init syncs BARK_URL, creates both managed cron tasks, and updates cron without duplicating", async () => {
-  const f = fixture({ scriptName: "Arcadia：一键初始化任务并测试连接" });
+test("one-tap init syncs BARK_URL, creates single self-updating checkin cron task, updates cron without duplicating, and cleans legacy sync task", async () => {
+  const f = fixture({
+    scriptName: "Arcadia：一键初始化任务并测试连接",
+    crons: [{ id: 99, name: sync.LEGACY_SYNC_TASK_NAME, cron: "5 8 * * *", shell: "old" }]
+  });
   delete f.ctx.args.cooldown;
   await sync.run(f.ctx);
   assert.equal(f.envs.get("BARK_URL").value, "https://api.day.app/FakeBarkKey");
-  assert.equal(f.crons().length, 2);
-  assert.equal(f.crons()[0].name, sync.SYNC_REPO_TASK_NAME);
-  assert.equal(f.crons()[1].name, sync.CHECKIN_TASK_NAME);
-  assert.equal(f.crons()[1].cron, "20 8 * * *");
-  assert.match(f.notifications[0], /Arcadia 连接正常.*Bark 推送已同步.*新建 2 个/);
+  assert.equal(f.crons().length, 1);
+  assert.equal(f.crons()[0].name, sync.CHECKIN_TASK_NAME);
+  assert.equal(f.crons()[0].cron, "20 8 * * *");
+  assert.ok(f.crons()[0].shell.includes("pull --ff-only || true"));
+  assert.match(f.notifications[0], /Arcadia 连接正常.*Bark 推送已同步.*新建 1 个.*已清理旧拉库任务 1 个/);
 
-  // Re-run with updated checkin_cron: updates existing task instead of duplicating.
+  // Re-run with updated checkin_cron: updates existing single task instead of duplicating.
   f.ctx.args.checkin_cron = "30 9 * * *";
   await sync.run(f.ctx);
-  assert.equal(f.crons().length, 2);
-  assert.equal(f.crons()[1].cron, "30 9 * * *");
-  assert.match(f.notifications[1], /更新 1 个.*就绪 1 个/);
+  assert.equal(f.crons().length, 1);
+  assert.equal(f.crons()[0].cron, "30 9 * * *");
+  assert.match(f.notifications[1], /更新 1 个/);
 });
 
 test("one-tap init degrades gracefully when token lacks cron permissions", async () => {
@@ -164,8 +172,8 @@ test("captures and syncs all 5 platforms with single Arcadia config, seamlessly 
     assert.ok(f.envs.get(item.env).value.includes(item.contains), `expected ${item.env} synced`);
   }
 
-  // Auto-setup ran once on first capture and created both cron tasks!
-  assert.equal(f.crons().length, 2);
+  // Auto-setup ran once on first capture and created the single cron task!
+  assert.equal(f.crons().length, 1);
 
   // Zero secrets persisted in $persistentStore!
   const persisted = JSON.stringify([...f.store]);
