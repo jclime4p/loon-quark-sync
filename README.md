@@ -1,8 +1,8 @@
 # Loon 一体化凭据同步 & Arcadia 自动签到套件
 
-版本：0.5.0。**一台手机只需在 Loon 填一次 Arcadia 地址与令牌**，即可按需开启夸克 / 赛默飞 / B 站 / 贴吧 / V2EX 自动抓凭据，并自动在 Arcadia 创建「每日自动更新仓库」与「每日多平台自动签到」定时任务；签到异常自动推送到手机（支持 Bark / Arcadia 消息中心 / Telegram / Webhook），全程无需再登录电脑后台折腾。
+版本：0.6.0。**一台手机只需在 Loon 填一次 Arcadia 地址与令牌**，即可按需开启 **11 个平台**（夸克 / 赛默飞 / 京东 / 阿里云盘 / 天翼云盘 / 网易云音乐 / 顺丰速运 / 森空岛 / B 站 / 贴吧 / V2EX）自动抓凭据，并一键在 Arcadia 维护单条「自动拉库 + 每日多平台自动签到」定时任务；签到异常自动推送到手机（支持 Bark / Arcadia 消息中心 / Telegram / Webhook），全程无需再登录电脑后台折腾。
 
-**已完成代码和 67 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
+**已完成代码和 76 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
 
 ## 快速上手（推荐：一体化零电脑后台方案）
 
@@ -31,6 +31,9 @@
 | `quark-checkin.cjs` | Arcadia | 夸克网盘容量签到（零依赖，可单文件独立运行） |
 | `scripts/thermo-checkin.cjs` | Arcadia | 赛默飞图书馆多账号每日积分签到 + 持久化 ID 去重（零依赖） |
 | `scripts/alipan-checkin.cjs` | Arcadia | 阿里云盘每日签到与奖励领取（零依赖，可单文件独立运行） |
+| `scripts/cloud189-checkin.cjs` | Arcadia | 天翼云盘 189 每日签到领空间（零依赖，可单文件独立运行） |
+| `scripts/netease-checkin.cjs` | Arcadia | 网易云音乐移动+网页端签到，纯内置 `node:crypto` weapi（零依赖） |
+| `scripts/sf-checkin.cjs` | Arcadia | 顺丰速运每日签到，内置 MD5 签名（零依赖，可单文件独立运行） |
 | `scripts/bilibili-checkin.cjs` | Arcadia | B 站直播 + 漫画签到（零依赖，可单文件独立运行） |
 | `scripts/tieba-checkin.cjs` | Arcadia | 百度贴吧关注贴吧错峰签到（零依赖，可单文件独立运行） |
 | `scripts/skland-checkin.cjs` | Arcadia | 森空岛（明日方舟）HMAC 签名签到（零依赖，可单文件独立运行） |
@@ -165,11 +168,15 @@ node scripts/thermo-checkin.cjs --env THERMO_TOKEN_2 --check
 | --- | --- | --- | --- | --- |
 | 夸克网盘 | `quark-checkin.cjs` | `QUARK_COOKIE` | Loon 自动同步或网页 Cookie（含 `__pus`、`__puus`） | `--check` `--env` `--json` |
 | 赛默飞图书馆 | `scripts/thermo-checkin.cjs` | `THERMO_TOKEN` / `THERMO_TOKEN_*` | Loon 自动同步或小程序 Bearer Token（支持多账号） | `--check` `--env` `--no-scan` `--state-file` `--delay-ms` `--json` |
-| 阿里云盘 | `scripts/alipan-checkin.cjs` | `ALIPAN_REFRESH_TOKEN` | 网页登录阿里云盘后在控制台执行 `JSON.parse(localStorage.token).refresh_token` | `--check` `--claim-all` `--env` `--json` |
-| 哔哩哔哩 | `scripts/bilibili-checkin.cjs` | `BILIBILI_COOKIE` | 网页登录 B 站后的 Cookie（含 `SESSDATA`、`bili_jct`），覆盖直播与漫画签到 | `--check` `--no-live` `--no-manga` `--env` `--json` |
-| 百度贴吧 | `scripts/tieba-checkin.cjs` | `TIEBA_COOKIE` | 网页登录贴吧后的完整 Cookie 或裸 `BDUSS` 值 | `--check` `--max 50` `--delay-ms 800` `--env` `--json` |
-| 森空岛（明日方舟） | `scripts/skland-checkin.cjs` | `SKLAND_TOKEN` | 登录森空岛网页后访问 `https://web-api.skland.com/account/info/hg` 取得的 `content` token | `--check` `--env` `--json` |
-| V2EX | `scripts/v2ex-checkin.cjs` | `V2EX_COOKIE` | 网页登录 V2EX 后的 Cookie（含 `A2`） | `--check` `--env` `--json` |
+| 阿里云盘 | `scripts/alipan-checkin.cjs` | `ALIPAN_REFRESH_TOKEN` | Loon 响应自动采集，或网页控制台 `JSON.parse(localStorage.token).refresh_token` | `--check` `--claim-all` `--env` `--json` |
+| 天翼云盘 | `scripts/cloud189-checkin.cjs` | `CLOUD189_COOKIE` | Loon 自动采集或网页 Cookie（含 `COOKIE_LOGIN_USER`） | `--check` `--env` `--json` |
+| 网易云音乐 | `scripts/netease-checkin.cjs` | `NETEASE_COOKIE` | Loon 响应自动采集或网页 Cookie（含 `MUSIC_U`） | `--check` `--env` `--json` |
+| 顺丰速运 | `scripts/sf-checkin.cjs` | `SF_COOKIE` | Loon 响应自动采集（顺丰小程序 `sessionId`）或官方授权链接 | `--check` `--env` `--json` |
+| 哔哩哔哩 | `scripts/bilibili-checkin.cjs` | `BILIBILI_COOKIE` | Loon 自动采集或网页 Cookie（含 `SESSDATA`、`bili_jct`），覆盖直播与漫画 | `--check` `--no-live` `--no-manga` `--env` `--json` |
+| 百度贴吧 | `scripts/tieba-checkin.cjs` | `TIEBA_COOKIE` | Loon 自动采集或网页完整 Cookie / 裸 `BDUSS` | `--check` `--max 50` `--delay-ms 800` `--env` `--json` |
+| 森空岛（明日方舟） | `scripts/skland-checkin.cjs` | `SKLAND_TOKEN` | Loon 响应自动采集，或访问 `https://web-api.skland.com/account/info/hg` 取得的 token | `--check` `--env` `--json` |
+| V2EX | `scripts/v2ex-checkin.cjs` | `V2EX_COOKIE` | Loon 自动采集或网页 Cookie（含 `A2`） | `--check` `--env` `--json` |
+| 京东（仅 Loon 同步） | 配合 Arcadia 第三方库 | `JD_COOKIE` | Loon 采集 `pt_key` + `pt_pin` 自动同步，供 `6dylan6/jdpro` 等库使用（建议只开少量低频签到防黑号） | — |
 
 ### 统一聚合运行与异常通知
 
@@ -234,7 +241,7 @@ node checkin-all.cjs --skip v2ex --delay-ms 2000 --json
 node --test tests/*.test.cjs
 ```
 
-测试使用虚构 Cookie/Token、内存存储和模拟 HTTP，不需要真实账号。覆盖一体化 Loon 同步与自动建任务、每机自动唯一槽位与全平台多账号前缀扫描、夸克与赛默飞同步、赛默飞多账号签到与持久化 ID 去重、阿里云盘、哔哩哔哩、百度贴吧、森空岛 HMAC-SHA256+MD5 签名、V2EX 领取与风控拦截、统一聚合调度与多通道异常通知、构建工具和插件/脚本正则一致性（共 67 项测试）。测试通过不能证明手机抓取接口或真实各平台服务可用。
+测试使用虚构 Cookie/Token、内存存储和模拟 HTTP，不需要真实账号。覆盖 11 平台一体化 Loon 同步与自动建任务、每机永久槽位与失效重登原地覆盖、6 路并发防重、10 平台服务端签到（含赛默飞多账号持久化 ID 去重、网易云纯内置 weapi、顺丰 MD5 签名、森空岛 HMAC-SHA256+MD5 签名）、统一聚合调度与多通道异常通知、构建工具和插件/脚本正则一致性（共 76 项测试）。测试通过不能证明手机抓取接口或真实各平台服务可用。
 
 协议参考（核对日期 2026-09-17）：
 

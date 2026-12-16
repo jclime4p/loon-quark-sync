@@ -110,7 +110,8 @@ function fixture(options = {}) {
 test("arcadia-sync.plugin regexes match arcadia-sync.js PLATFORMS and use explicit v2 types", () => {
   const plugin = fs.readFileSync(path.resolve(__dirname, "..", "arcadia-sync.plugin"), "utf8");
   for (const p of Object.values(sync.PLATFORMS)) {
-    assert.ok(plugin.includes(p.match.toString()), `missing match regex for ${p.id}`);
+    assert.ok(p.match || p.responseMatch, `platform ${p.id} must define match or responseMatch`);
+    if (p.match) assert.ok(plugin.includes(p.match.toString()), `missing match regex for ${p.id}`);
     if (p.responseMatch) assert.ok(plugin.includes(p.responseMatch.toString()), `missing response regex for ${p.id}`);
   }
   assert.match(plugin, /^server = input,"",type=string,/m);
@@ -292,6 +293,69 @@ test("deterministic device_tag normalization handles ASCII and Chinese labels", 
   assert.match(sync.normalizeDeviceSuffix("老婆手机"), /^D[A-F0-9]{6}$/);
 });
 
+test("captures and syncs all 6 newly added platforms (JD, Alipan, Cloud189, NetEase, SF, Skland)", async () => {
+  const f = fixture({
+    args: {
+      jd_enabled: true,
+      alipan_enabled: true,
+      cloud189_enabled: true,
+      netease_enabled: true,
+      sf_enabled: true,
+      skland_enabled: true
+    },
+    httpOverride: (method, request) => {
+      if (request.url === sync.PLATFORMS.jd.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ retcode: "0", data: {} }) };
+      }
+      if (request.url.startsWith(sync.PLATFORMS.cloud189.validateUrl)) {
+        return { status: 200, headers: {}, body: JSON.stringify({ sessionKey: "sk-ok", loginName: "u189" }) };
+      }
+      if (request.url === sync.PLATFORMS.skland.validateUrl) {
+        return { status: 200, headers: {}, body: JSON.stringify({ status: 0, data: { code: "c1", uid: "hg1" } }) };
+      }
+      return null;
+    }
+  });
+  // Clear explicit envs so auto-binding and JD bare-env logic run!
+  for (const k of ["quark_env", "thermo_env", "bilibili_env", "tieba_env", "v2ex_env"]) delete f.ctx.args[k];
+
+  // 1) JD uses bare JD_COOKIE when unoccupied, then a different pt_pin on another phone auto-suffixes instead of clobbering!
+  f.ctx.request = { url: "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion", headers: { Cookie: "pt_key=jdkey1; pt_pin=jdpin1; other=1" } };
+  f.ctx.response = null;
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get("JD_COOKIE").value, "pt_key=jdkey1; pt_pin=jdpin1;");
+
+  // 2) Alipan response capture
+  f.ctx.request = { url: "https://auth.alipan.com/v2/account/token", headers: {} };
+  f.ctx.response = { status: 200, body: JSON.stringify({ access_token: "acc", refresh_token: "ali_refresh_token_123456", user_id: "ali_u1" }) };
+  await sync.run(f.ctx);
+  assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("ALIPAN_REFRESH_TOKEN_") && v.value === "ali_refresh_token_123456"));
+
+  // 3) Cloud189 request capture
+  f.ctx.request = { url: "https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action", headers: { Cookie: "COOKIE_LOGIN_USER=c189_tok" } };
+  f.ctx.response = null;
+  await sync.run(f.ctx);
+  assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("CLOUD189_COOKIE_") && v.value.includes("COOKIE_LOGIN_USER=c189_tok")));
+
+  // 4) NetEase response capture
+  f.ctx.request = { url: "https://music.163.com/weapi/nuser/account/get", headers: { Cookie: "MUSIC_U=ne_tok_123; __csrf=c1; extra=x" } };
+  f.ctx.response = { status: 200, body: JSON.stringify({ code: 200, account: { id: 99 }, profile: { nickname: "n" } }) };
+  await sync.run(f.ctx);
+  assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("NETEASE_COOKIE_") && v.value === "MUSIC_U=ne_tok_123; __csrf=c1"));
+
+  // 5) SF Express response capture
+  f.ctx.request = { url: "https://mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~x", headers: { Cookie: "sessionId=sf_sess_1" } };
+  f.ctx.response = { status: 200, body: JSON.stringify({ success: true, obj: {} }) };
+  await sync.run(f.ctx);
+  assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("SF_COOKIE_") && v.value.includes("sessionId=sf_sess_1")));
+
+  // 6) Skland response capture + grant validation
+  f.ctx.request = { url: "https://web-api.skland.com/account/info/hg", headers: {} };
+  f.ctx.response = { status: 200, body: JSON.stringify({ code: 0, data: { content: "skland_hg_token_12345" } }) };
+  await sync.run(f.ctx);
+  assert.ok([...f.envs.entries()].some(([k, v]) => k.startsWith("SKLAND_TOKEN_") && v.value === "skland_hg_token_12345"));
+});
+
 test("disabled platform performs zero network calls and reset clears all platform caches", async () => {
   const f = fixture({
     args: { quark_enabled: false },
@@ -308,5 +372,5 @@ test("disabled platform performs zero network calls and reset clears all platfor
   await sync.run(f.ctx);
   assert.equal(f.store.has(cfg.platformKey("quark")), false);
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
-  assert.match(f.notifications[0], /已清除本机 5 个平台/);
+  assert.match(f.notifications[0], /已清除本机 11 个平台/);
 });

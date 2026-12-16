@@ -1,4 +1,4 @@
-/* Unified Loon -> Arcadia credential sync & auto-bootstrap. Zero remote deps; never logs credentials. */
+/* Unified Loon -> Arcadia credential sync & auto-bootstrap (11 platforms). Zero remote deps; never logs credentials. */
 (function () {
   "use strict";
   var OWNER = "loon-arcadia-sync:v1";
@@ -39,6 +39,58 @@
       match: /^https:\/\/cmdebook\.thermofisher\.com\.cn(?::443)?\/weixin\//i,
       responseMatch: /^https:\/\/cmdebook\.thermofisher\.com\.cn(?::443)?\/weixin\/member\/?(?:\?|$)/i,
       validateUrl: "https://cmdebook.thermofisher.com.cn/weixin/member"
+    },
+    jd: {
+      id: "jd",
+      label: "京东",
+      enabledArg: "jd_enabled",
+      envArg: "jd_env",
+      defaultEnv: "JD_COOKIE",
+      preferBareEnv: true,
+      match: /^https:\/\/me-api\.jd\.com\/user_new\/info\/GetJDUserInfoUnion\/?(?:\?|$)/i,
+      validateUrl: "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion"
+    },
+    alipan: {
+      id: "alipan",
+      label: "阿里云盘",
+      enabledArg: "alipan_enabled",
+      envArg: "alipan_env",
+      defaultEnv: "ALIPAN_REFRESH_TOKEN",
+      responseMatch: /^https:\/\/auth\.(?:alipan|aliyundrive)\.com\/v2\/account\/token\/?(?:\?|$)/i
+    },
+    cloud189: {
+      id: "cloud189",
+      label: "天翼云盘",
+      enabledArg: "cloud189_enabled",
+      envArg: "cloud189_env",
+      defaultEnv: "CLOUD189_COOKIE",
+      match: /^https:\/\/(?:cloud\.189\.cn\/api\/portal\/v2\/getUserBriefInfo\.action|api\.cloud\.189\.cn\/mkt\/userSign)/i,
+      validateUrl: "https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action"
+    },
+    netease: {
+      id: "netease",
+      label: "网易云音乐",
+      enabledArg: "netease_enabled",
+      envArg: "netease_env",
+      defaultEnv: "NETEASE_COOKIE",
+      responseMatch: /^https:\/\/music\.163\.com\/weapi\/nuser\/account\/get\/?(?:\?|$)/i
+    },
+    sf: {
+      id: "sf",
+      label: "顺丰速运",
+      enabledArg: "sf_enabled",
+      envArg: "sf_env",
+      defaultEnv: "SF_COOKIE",
+      responseMatch: /^https:\/\/mcs-mimp-web\.sf-express\.com\/mcs-mimp\/commonPost\/~memberNonactivity~/i
+    },
+    skland: {
+      id: "skland",
+      label: "森空岛",
+      enabledArg: "skland_enabled",
+      envArg: "skland_env",
+      defaultEnv: "SKLAND_TOKEN",
+      responseMatch: /^https:\/\/web-api\.skland\.com\/account\/info\/hg\/?(?:\?|$)/i,
+      validateUrl: "https://as.hypergryph.com/user/oauth2/v2/grant"
     },
     bilibili: {
       id: "bilibili",
@@ -212,7 +264,6 @@
     var deviceId = "";
     try { deviceId = String(readFn(DEVICE_ID_KEY) || "").trim(); } catch (_) {}
     if (!/^[A-F0-9]{6}$/.test(deviceId)) {
-      // Deterministic on cold start (no Math.random), so concurrent requests compute the exact same ID!
       deviceId = sha256(String(deviceInfo || "") + ":" + platform.id + ":" + String(accountIdentity)).slice(0, 6).toUpperCase();
       try { writeFn(deviceId, DEVICE_ID_KEY); } catch (_) {}
     }
@@ -367,7 +418,7 @@
       var m = value.match(/\bBearer[ \t]+/gi);
       return !!(m && m.length > 1);
     }
-    if (platformId === "bark") return false;
+    if (platformId === "bark" || platformId === "alipan" || platformId === "skland") return false;
     var counts = {};
     value.split(";").forEach(function (part) {
       var at = part.indexOf("=");
@@ -375,7 +426,9 @@
       var k = part.slice(0, at).trim();
       counts[k] = (counts[k] || 0) + 1;
     });
-    return (counts.__pus > 1) || (counts.__puus > 1) || (counts.SESSDATA > 1) || (counts.BDUSS > 1) || (counts.A2 > 1);
+    return (counts.__pus > 1) || (counts.__puus > 1) || (counts.pt_key > 1) || (counts.pt_pin > 1) ||
+      (counts.COOKIE_LOGIN_USER > 1) || (counts.MUSIC_U > 1) || (counts.sessionId > 1) ||
+      (counts.SESSDATA > 1) || (counts.BDUSS > 1) || (counts.A2 > 1);
   }
 
   function collectRows(result) {
@@ -418,6 +471,11 @@
     return null;
   }
 
+  function extractJdPin(value) {
+    var m = /(?:^|;\s*)pt_pin=([^;\r\n]+)/.exec(String(value || ""));
+    return m ? m[1].trim() : "";
+  }
+
   function extractCronList(result) {
     if (Array.isArray(result)) return result;
     if (result && typeof result === "object") {
@@ -433,7 +491,7 @@
       var p = PLATFORMS[keys[i]];
       if (isResponse) {
         if (p.responseMatch && p.responseMatch.test(url)) return p;
-      } else if (p.match.test(url)) {
+      } else if (p.match && p.match.test(url)) {
         return p;
       }
     }
@@ -524,14 +582,13 @@
       return { data: data, headers: res.headers, status: res.status };
     }
 
-    async function upsertArcadiaEnv(envName, baseEnvName, value, platformId, aliveCheck) {
+    async function upsertArcadiaEnv(envName, baseEnvName, value, platformId, aliveCheck, preferBareForJd) {
       var headers = { "api-token": cfg.token, "Content-Type": "application/json", Accept: "application/json" };
       async function queryByName(qName) {
         var res = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=" + encodeURIComponent(qName), headers, undefined, aliveCheck);
         return unwrap(res.data);
       }
 
-      // Query by base prefix first to detect both exact match AND any existing managed variable already holding this value.
       var queryKey = baseEnvName || envName;
       var initialResult = await queryByName(queryKey);
       if (baseEnvName) {
@@ -541,15 +598,29 @@
         }
       }
 
-      var existing = selectEnv(initialResult, envName, platformId);
-      if (!existing && queryKey !== envName) {
-        existing = selectEnv(await queryByName(envName), envName, platformId);
+      // For JD, third-party repos like jdpro/KR read bare JD_COOKIE: use bare JD_COOKIE if free or same pt_pin.
+      var targetName = envName;
+      if (preferBareForJd && baseEnvName === "JD_COOKIE" && !cfg.explicitEnvs.jd && !cfg.deviceSuffix) {
+        var bareMatches = collectRows(initialResult).filter(function (e) { return e.row.type === "JD_COOKIE"; });
+        if (!bareMatches.length) {
+          targetName = "JD_COOKIE";
+        } else if (bareMatches.length === 1 && bareMatches[0].category === "ordinary" &&
+                   ACCEPTED_OWNERS.indexOf(bareMatches[0].row.description) !== -1 &&
+                   bareMatches[0].row.enable === 1 &&
+                   extractJdPin(bareMatches[0].row.value) === extractJdPin(value)) {
+          targetName = "JD_COOKIE";
+        }
+      }
+
+      var existing = selectEnv(initialResult, targetName, platformId);
+      if (!existing && queryKey !== targetName) {
+        existing = selectEnv(await queryByName(targetName), targetName, platformId);
       }
 
       if (!existing || existing.value !== value) {
         var data = existing
-          ? { id: existing.id, type: envName, value: value }
-          : { type: envName, value: value, description: OWNER, enable: 1 };
+          ? { id: existing.id, type: targetName, value: value }
+          : { type: targetName, value: value, description: OWNER, enable: 1 };
         var writeRes = await requestJson(
           "Arcadia",
           "post",
@@ -559,11 +630,11 @@
           aliveCheck
         );
         unwrap(writeRes.data);
-        var saved = selectEnv(await queryByName(envName), envName, platformId);
-        if (!saved || saved.value !== value) fail("写入 " + envName + " 后核对不一致，请稍后重试");
-        return { status: existing ? "updated" : "created", envName: envName };
+        var saved = selectEnv(await queryByName(targetName), targetName, platformId);
+        if (!saved || saved.value !== value) fail("写入 " + targetName + " 后核对不一致，请稍后重试");
+        return { status: existing ? "updated" : "created", envName: targetName };
       }
-      return { status: "unchanged", envName: envName };
+      return { status: "unchanged", envName: targetName };
     }
 
     async function ensureCronTasks(aliveCheck, forceUpdateCron) {
@@ -604,7 +675,6 @@
         unwrap(createBody, false);
         created++;
       } else {
-        // Background capture must NEVER clobber another phone's chosen cron schedule!
         var targetCron = forceUpdateCron ? spec.cron : found.cron;
         if (found.cron !== targetCron || found.shell !== spec.shell) {
           var updateRes = await requestRaw(
@@ -670,14 +740,13 @@
           return;
         }
 
-        // One-tap init & connectivity test (explicitly syncs cron schedule when requested).
         var envCheckHeaders = { "api-token": cfg.token, Accept: "application/json" };
         var checkRes = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=QUARK_COOKIE", envCheckHeaders);
         unwrap(checkRes.data);
 
         var summaryParts = ["Arcadia 连接正常"];
         if (cfg.deviceSuffix) summaryParts.push("设备后缀：" + cfg.deviceSuffix);
-        else summaryParts.push("槽位模式：按账号自动区分");
+        else summaryParts.push("槽位模式：自动绑定（多手机隔离）");
 
         if (cfg.barkUrl) {
           var barkState = await upsertArcadiaEnv("BARK_URL", null, cfg.barkUrl, "bark");
@@ -708,6 +777,7 @@
 
       var rawValue = "";
       var fingerprint = "";
+      var accountIdentity = "";
       var extraMeta = { cookieMap: null, thermoReply: null };
 
       if (platform.id === "thermo") {
@@ -720,16 +790,66 @@
         rawValue = bearer(header(ctx.request.headers, "authorization"));
         if (!rawValue) return;
         fingerprint = sha256(rawValue);
+      } else if (platform.id === "alipan") {
+        if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
+        var aliResp;
+        try { aliResp = JSON.parse(ctx.response.body); } catch (_) { return; }
+        if (!aliResp || typeof aliResp.refresh_token !== "string" || typeof aliResp.access_token !== "string") return;
+        rawValue = aliResp.refresh_token.trim();
+        if (!rawValue || rawValue.length < 16 || /[\s\r\n\x00]/.test(rawValue)) return;
+        accountIdentity = aliResp.user_id ? "uid:" + String(aliResp.user_id) : rawValue;
+        fingerprint = sha256(rawValue);
+      } else if (platform.id === "skland") {
+        if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
+        var skResp;
+        try { skResp = JSON.parse(ctx.response.body); } catch (_) { return; }
+        if (!skResp || skResp.code !== 0 || !skResp.data || typeof skResp.data.content !== "string") return;
+        rawValue = skResp.data.content.trim();
+        if (!rawValue || rawValue.length < 12 || /[\s\r\n\x00]/.test(rawValue)) return;
+        fingerprint = sha256(rawValue);
+      } else if (platform.id === "netease") {
+        if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
+        var neResp;
+        try { neResp = JSON.parse(ctx.response.body); } catch (_) { return; }
+        if (!neResp || neResp.code !== 200 || !neResp.account || !neResp.profile) return;
+        var neRawCookie = header(ctx.request.headers, "cookie");
+        if (!neRawCookie) return;
+        var neMap = parseCookieMap(neRawCookie, ["MUSIC_U"]);
+        if (!neMap.MUSIC_U) return;
+        rawValue = neMap.__csrf ? ("MUSIC_U=" + neMap.MUSIC_U + "; __csrf=" + neMap.__csrf) : ("MUSIC_U=" + neMap.MUSIC_U);
+        accountIdentity = neResp.account.id ? "uid:" + String(neResp.account.id) : neMap.MUSIC_U;
+        fingerprint = sha256("MUSIC_U=" + neMap.MUSIC_U);
+      } else if (platform.id === "sf") {
+        if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
+        var sfResp;
+        try { sfResp = JSON.parse(ctx.response.body); } catch (_) { return; }
+        if (!sfResp || sfResp.success !== true) return;
+        var sfRawCookie = header(ctx.request.headers, "cookie");
+        if (!sfRawCookie) return;
+        var sfMap = parseCookieMap(sfRawCookie, ["sessionId"]);
+        if (!sfMap.sessionId) return;
+        rawValue = formatCookie(sfMap);
+        accountIdentity = sfMap.sessionId;
+        fingerprint = sha256("sessionId=" + sfMap.sessionId);
       } else {
         var rawCookie = header(ctx.request.headers, "cookie");
         if (!rawCookie) return;
-        var reqKeys = { quark: ["__pus", "__puus"], bilibili: ["SESSDATA", "bili_jct"], tieba: ["BDUSS"], v2ex: ["A2"] }[platform.id];
+        var reqKeys = {
+          quark: ["__pus", "__puus"],
+          jd: ["pt_key", "pt_pin"],
+          cloud189: ["COOKIE_LOGIN_USER"],
+          bilibili: ["SESSDATA", "bili_jct"],
+          tieba: ["BDUSS"],
+          v2ex: ["A2"]
+        }[platform.id];
         var map = parseCookieMap(rawCookie, reqKeys);
         for (var rIdx = 0; rIdx < reqKeys.length; rIdx++) {
           if (!map[reqKeys[rIdx]]) return;
         }
         extraMeta.cookieMap = map;
-        rawValue = formatCookie(map);
+        rawValue = platform.id === "jd"
+          ? ("pt_key=" + map.pt_key + "; pt_pin=" + map.pt_pin + ";")
+          : formatCookie(map);
         fingerprint = sha256(reqKeys.map(function (k) { return k + "=" + map[k]; }).join("\n"));
       }
 
@@ -747,7 +867,6 @@
         if (!ctx.active() || read(lock).owner !== lease) fail("同步已超时或被另一请求接管");
       }
 
-      var accountIdentity = "";
       if (platform.id === "quark") {
         var qRes = await requestJson("夸克", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "application/json", Referer: "https://pan.quark.cn/", "User-Agent": UA_MOBILE
@@ -771,6 +890,30 @@
           extraMeta.thermoReply = tRes.data;
         }
         accountIdentity = extractThermoIdentity(extraMeta.thermoReply, rawValue);
+      } else if (platform.id === "jd") {
+        var jRes = await requestJson("京东", "get", platform.validateUrl, {
+          Cookie: rawValue, Accept: "application/json", Referer: "https://home.m.jd.com/", "User-Agent": UA_MOBILE
+        }, undefined, alive);
+        if (!jRes.data || String(jRes.data.retcode) !== "0") {
+          fail("京东凭据验证失败，请重新登录 m.jd.com");
+        }
+        accountIdentity = "pin:" + extraMeta.cookieMap.pt_pin;
+      } else if (platform.id === "cloud189") {
+        var cRes = await requestJson("天翼云盘", "get", platform.validateUrl + "?noCache=" + now, {
+          Cookie: rawValue, Accept: "application/json;charset=UTF-8", Referer: "https://cloud.189.cn/", "User-Agent": UA_MOBILE
+        }, undefined, alive);
+        if (!cRes.data || typeof cRes.data.sessionKey !== "string" || !cRes.data.sessionKey.trim()) {
+          fail("天翼云盘登录态验证失败，请重新登录网页版");
+        }
+        accountIdentity = cRes.data.loginName ? "user:" + String(cRes.data.loginName) : extraMeta.cookieMap.COOKIE_LOGIN_USER;
+      } else if (platform.id === "skland") {
+        var sRes = await requestJson("森空岛", "post", platform.validateUrl, {
+          "Content-Type": "application/json", Accept: "application/json", "User-Agent": UA_MOBILE
+        }, JSON.stringify({ appCode: "4ca99fa6b56cc2ba", token: rawValue, type: 0 }), alive);
+        if (!sRes.data || sRes.data.status !== 0 || !sRes.data.data || !sRes.data.data.code) {
+          fail("森空岛凭据验证失败，请重新登录");
+        }
+        accountIdentity = sRes.data.data.uid ? "uid:" + String(sRes.data.data.uid) : rawValue;
       } else if (platform.id === "bilibili") {
         var bRes = await requestJson("B站", "get", platform.validateUrl, {
           Cookie: rawValue, Accept: "application/json", Referer: "https://www.bilibili.com/", "User-Agent": UA_MOBILE
@@ -798,7 +941,7 @@
       }
 
       var targetEnvName = deterministicSlotEnv(platform, cfg, accountIdentity, ctx.read, ctx.write, ctx.deviceInfo);
-      var upsertRes = await upsertArcadiaEnv(targetEnvName, platform.defaultEnv, rawValue, platform.id, alive);
+      var upsertRes = await upsertArcadiaEnv(targetEnvName, platform.defaultEnv, rawValue, platform.id, alive, platform.preferBareEnv);
 
       alive();
       if (!cfg.explicitEnvs[platform.id] && !cfg.deviceSuffix) {

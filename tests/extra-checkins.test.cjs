@@ -4,6 +4,9 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 
 const alipan = require("../scripts/alipan-checkin.cjs");
+const cloud189 = require("../scripts/cloud189-checkin.cjs");
+const netease = require("../scripts/netease-checkin.cjs");
+const sf = require("../scripts/sf-checkin.cjs");
 const bilibili = require("../scripts/bilibili-checkin.cjs");
 const tieba = require("../scripts/tieba-checkin.cjs");
 const skland = require("../scripts/skland-checkin.cjs");
@@ -227,4 +230,60 @@ test("v2ex: stops cleanly on Cloudflare challenge, cross-host redirect or expire
 
   const fLogin = mockJsonFetch([{ status: 302, headers: { location: "/signin?next=/mission/daily" }, text: "" }]);
   await assert.rejects(v2ex.checkin({ cookie: "A2=fake", fetchImpl: fLogin.fetchImpl }), /登录态已失效/);
+});
+
+// --- Cloud189 ---
+test("cloud189: verifies session, signs in, reports bonus MB and supports bare COOKIE_LOGIN_USER", async () => {
+  const f = mockJsonFetch([
+    { json: { sessionKey: "sk-123" } },
+    { json: { isSign: false, netdiskBonus: 20 } }
+  ]);
+  const res = await cloud189.checkin({ cookie: "fake_login_user_token_1234", fetchImpl: f.fetchImpl, nowImpl: () => 1700000000000 });
+  assert.equal(res.state, "signed");
+  assert.equal(res.bonusMb, 20);
+  assert.ok(f.calls[0].headers.Cookie.startsWith("COOKIE_LOGIN_USER="));
+  assert.match(cloud189.formatSummaryLine(res), /获得空间 20 MB/);
+
+  const fCheck = mockJsonFetch([{ json: { sessionKey: "sk-123" } }]);
+  const checked = await cloud189.checkin({ cookie: "COOKIE_LOGIN_USER=abc1234567890", checkOnly: true, fetchImpl: fCheck.fetchImpl });
+  assert.equal(checked.state, "checked");
+  assert.equal(fCheck.calls.length, 1);
+});
+
+// --- NetEase Cloud Music ---
+test("netease: weapiEncrypt outputs valid AES params and 256-char RSA encSecKey; signs mobile & web", async () => {
+  const enc = netease.weapiEncrypt({ type: 0 }, "1234567890abcdef");
+  assert.ok(enc.params.length > 16);
+  assert.match(enc.encSecKey, /^[0-9a-f]{256}$/);
+
+  const f = mockJsonFetch([
+    { json: { code: 200, account: { id: 1, vipType: 11 }, profile: { nickname: "n" } } },
+    { json: { code: 200, point: 3 } },
+    { json: { code: -2 } }
+  ]);
+  const res = await netease.checkin({ cookie: "MUSIC_U=fake_music_u_123456; __csrf=csrf1", fetchImpl: f.fetchImpl });
+  assert.equal(res.state, "signed");
+  assert.equal(res.pointsGained, 3);
+  assert.equal(res.mobile.state, "signed");
+  assert.equal(res.web.state, "already-signed");
+  assert.match(netease.formatSummaryLine(res), /VIP.*共 \+3 积分/);
+});
+
+// --- SF Express ---
+test("sf: computes deterministic MD5 signature, signs with Cookie or official URL and rejects foreign URL", async () => {
+  const sig = sf.makeSignHeaders(1700000000000);
+  const expected = crypto.createHash("md5").update("token=wwesldfs29aniversaryvdld29&timestamp=1700000000000&sysCode=MCS-MIMP-CORE").digest("hex");
+  assert.equal(sig.signature, expected);
+
+  const f = mockJsonFetch([
+    { json: { success: true, obj: { hasFinishSign: 0, countDay: 5, integralTaskSignPackageVOList: [{ id: 1 }] } } }
+  ]);
+  const res = await sf.checkin({ credential: "sessionId=sf-sess-123", fetchImpl: f.fetchImpl, nowImpl: () => 1700000000000 });
+  assert.equal(res.state, "signed");
+  assert.equal(res.countDay, 5);
+  assert.equal(res.packetsCount, 1);
+  assert.equal(f.calls[0].headers.signature, expected);
+  assert.match(sf.formatSummaryLine(res), /累计签到 5 天/);
+
+  assert.throws(() => sf.parseCredential("https://evil.example/mcs-mimp/share"), /顺丰官方/);
 });

@@ -3,6 +3,9 @@
 const quark = require("./quark-checkin.cjs");
 const thermo = require("./scripts/thermo-checkin.cjs");
 const alipan = require("./scripts/alipan-checkin.cjs");
+const cloud189 = require("./scripts/cloud189-checkin.cjs");
+const netease = require("./scripts/netease-checkin.cjs");
+const sf = require("./scripts/sf-checkin.cjs");
 const bilibili = require("./scripts/bilibili-checkin.cjs");
 const tieba = require("./scripts/tieba-checkin.cjs");
 const skland = require("./scripts/skland-checkin.cjs");
@@ -46,6 +49,30 @@ const PROVIDERS = [
     overrideEnv: "ALIPAN_ENV_NAME",
     run: ({ secret, checkOnly, fetchImpl, envName }) => alipan.checkin({ refreshToken: secret, checkOnly, fetchImpl, envName }),
     format: alipan.formatSummaryLine
+  },
+  {
+    id: "cloud189",
+    name: "天翼云盘",
+    defaultEnv: "CLOUD189_COOKIE",
+    overrideEnv: "CLOUD189_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => cloud189.checkin({ cookie: secret, checkOnly, fetchImpl, envName }),
+    format: cloud189.formatSummaryLine
+  },
+  {
+    id: "netease",
+    name: "网易云音乐",
+    defaultEnv: "NETEASE_COOKIE",
+    overrideEnv: "NETEASE_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => netease.checkin({ cookie: secret, checkOnly, fetchImpl, envName }),
+    format: netease.formatSummaryLine
+  },
+  {
+    id: "sf",
+    name: "顺丰速运",
+    defaultEnv: "SF_COOKIE",
+    overrideEnv: "SF_ENV_NAME",
+    run: ({ secret, checkOnly, fetchImpl, envName }) => sf.checkin({ credential: secret, checkOnly, fetchImpl, envName }),
+    format: sf.formatSummaryLine
   },
   {
     id: "bilibili",
