@@ -185,3 +185,33 @@ test("CLI parser validates flags and disables prefix scan when --env is explicit
   assert.throws(() => thermo.parseCliArgs(["--env", "BAD-NAME"], {}), /不合法/);
   assert.throws(() => thermo.parseCliArgs(["--delay-ms", "99999"], {}), /毫秒数/);
 });
+
+test("retries transient non-JSON HTTP 404/5xx errors on setIntegralScene with next ID and recovers", async () => {
+  const mk = body => ({ status: 200, text: async () => JSON.stringify(body) });
+  let scene4Calls = 0;
+  const fetchImpl = async (url) => {
+    if (url.endsWith("/weixin/member")) return mk({ code: 200, data: { id: 77, integral: 100 } });
+    if (url.includes("/weixin/app/list")) return mk({ data: [{ id: 501, cate: 1 }, { id: 502, cate: 1 }, { id: 503, cate: 1 }, { id: 504, cate: 1 }, { id: 505, cate: 1 }, { id: 506, cate: 1 }] });
+    if (url.includes("/weixin/product/list")) return mk({ data: [] });
+    if (url.includes("sceneId=4&")) {
+      scene4Calls++;
+      if (scene4Calls === 1) return { status: 404, text: async () => "<html>404 Not Found</html>" };
+    }
+    return mk({ code: 200, data: 10 });
+  };
+
+  const report = await thermo.checkin({
+    env: { THERMO_TOKEN: "Bearer retry_tok" },
+    stateFile: null,
+    delayMs: 0,
+    accountDelayMs: 0,
+    fetchImpl,
+    sleepImpl: async () => {}
+  });
+
+  assert.equal(scene4Calls, 2);
+  assert.equal(report.accounts[0].status, "ok");
+  assert.equal(report.accounts[0].okTasks, 9);
+  assert.equal(report.accounts[0].failedTasks, 0);
+  assert.equal(report.accounts[0].gained, 90);
+});

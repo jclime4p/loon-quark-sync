@@ -10,6 +10,7 @@ const APP_LIST_URL = HOST + "/weixin/app/list?pageNum=1&type=1&appCategoryId=0&p
 const PRODUCT_LIST_URL = HOST + "/weixin/product/list?pageNum=1&pageSize=1000";
 const POOL_TTL = 7 * 86400000;
 const MAX_ATTEMPTS = 8;
+const MAX_TRANSIENT_RETRIES = 2;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const DEFAULT_ENV = "THERMO_TOKEN";
 const DEFAULT_STATE_FILE = path.join(__dirname, ".thermo-state.json");
@@ -457,6 +458,7 @@ async function checkin({
       const used = (accUsage[task.sceneId] && typeof accUsage[task.sceneId] === "object") ? accUsage[task.sceneId] : {};
 
       let attempts = 0;
+      let transientRetries = 0;
       let doneTask = false;
       while (!doneTask && !authFailed) {
         const id = task.sceneId === 1
@@ -475,7 +477,7 @@ async function checkin({
           await sleepImpl(delayMs + jitter);
         }
         hasRequested = true;
-        tried.add(id);
+        if (task.sceneId !== 1) tried.add(id);
         attempts++;
 
         const url = `${HOST}/weixin/jifen/setIntegralScene?sceneId=${task.sceneId}&id=${id}&operateType=1`;
@@ -485,6 +487,10 @@ async function checkin({
           break;
         }
         if (res.errorKind) {
+          if (transientRetries < MAX_TRANSIENT_RETRIES && attempts < MAX_ATTEMPTS) {
+            transientRetries++;
+            continue;
+          }
           failedTasks++;
           errorBriefs.push(`场景${task.sceneId}:${res.errorKind}`);
           doneTask = true;
@@ -494,6 +500,11 @@ async function checkin({
         let payload = null;
         try { payload = JSON.parse(res.text); } catch (_) {}
         if (!payload || typeof payload !== "object") {
+          const retryableHttp = res.status === 404 || res.status === 429 || res.status >= 500;
+          if (retryableHttp && transientRetries < MAX_TRANSIENT_RETRIES && attempts < MAX_ATTEMPTS) {
+            transientRetries++;
+            continue;
+          }
           failedTasks++;
           errorBriefs.push(`场景${task.sceneId}:HTTP${res.status}`);
           doneTask = true;
