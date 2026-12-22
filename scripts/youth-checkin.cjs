@@ -60,7 +60,9 @@ function parseCliArgs(argv, env = process.env) {
   let checkOnly = false;
   let json = false;
   let help = false;
-  let rotaryCount = 5;
+  let explicitEnv = false;
+  let scanPrefix = true;
+  let rotaryCount = 10;
   let rotaryDelayMs = 8000;
   let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
     ? env.YOUTH_ENV_NAME.trim()
@@ -73,11 +75,14 @@ function parseCliArgs(argv, env = process.env) {
     if (arg === "--check") checkOnly = true;
     else if (arg === "--json") json = true;
     else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg === "--no-scan") scanPrefix = false;
     else if (arg === "--env") {
       if (i + 1 >= argv.length) throw new Error("参数 --env 缺少环境变量名");
       envName = argv[++i].trim();
+      explicitEnv = true;
     } else if (arg.startsWith("--env=")) {
       envName = arg.slice("--env=".length).trim();
+      explicitEnv = true;
     } else if (arg === "--read-env") {
       if (i + 1 >= argv.length) throw new Error("参数 --read-env 缺少环境变量名");
       readEnvName = argv[++i].trim();
@@ -106,14 +111,36 @@ function parseCliArgs(argv, env = process.env) {
   if (!ENV_NAME_RE.test(envName)) throw new Error("环境变量名不合法，仅允许字母、数字和下划线");
   if (readEnvName && !ENV_NAME_RE.test(readEnvName)) throw new Error("参数 --read-env 不合法");
   if (timeEnvName && !ENV_NAME_RE.test(timeEnvName)) throw new Error("参数 --time-env 不合法");
-  if (!Number.isInteger(rotaryCount) || rotaryCount < 0 || rotaryCount > 20) {
-    throw new Error("参数 --rotary 应为 0 至 20 的整数");
+  if (!Number.isInteger(rotaryCount) || rotaryCount < 0 || rotaryCount > 30) {
+    throw new Error("参数 --rotary 应为 0 至 30 的整数");
   }
   if (!Number.isFinite(rotaryDelayMs) || rotaryDelayMs < 0 || rotaryDelayMs > 30000) {
     throw new Error("参数 --rotary-delay-ms 应为 0 至 30000 的毫秒数");
   }
+  if (explicitEnv) scanPrefix = false;
 
-  return { checkOnly, json, help, envName, readEnvName, timeEnvName, rotaryCount, rotaryDelayMs };
+  return { checkOnly, json, help, scanPrefix, envName, readEnvName, timeEnvName, rotaryCount, rotaryDelayMs };
+}
+
+function collectHeaderEnvNames(env = process.env, { envName = "YOUTH_HEADER", scanPrefix = true } = {}) {
+  const keys = [];
+  if (env && typeof env[envName] === "string" && env[envName].trim()) keys.push(envName);
+  if (scanPrefix && env) {
+    const prefix = envName + "_";
+    const extras = Object.keys(env)
+      .filter(k => k.startsWith(prefix) && ENV_NAME_RE.test(k) && typeof env[k] === "string" && env[k].trim())
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    keys.push(...extras);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const k of keys) {
+    const val = env[k].trim();
+    if (seen.has(val)) continue;
+    seen.add(val);
+    out.push(k);
+  }
+  return out;
 }
 
 function resolvePairedEnv(env, headerEnvName, baseName, explicitName) {
@@ -348,8 +375,30 @@ async function checkin({
           gained += pts;
           details.push(`${sanitizeLabel(daily.title) || "日常任务"}+${pts}`);
         }
-      } else if (String(daily.status) === "0" && String(daily.id) === "7" && stayBody) {
-        await baerttPost("user/stay.json", stayBody);
+      } else if (String(daily.status) === "0") {
+        if (String(daily.id) === "7" && stayBody) {
+          await baerttPost("user/stay.json", stayBody);
+        } else if (daily.event === "task_daily_dividend") {
+          await kdCall("u/7BqOu", { method: "POST" });
+          const shareRes = await kdCall("WebApi/Promotion/shareRewardDoubleTwelve?", { method: "POST" });
+          if (shareRes && String(shareRes.error_code) === "0" && Number(shareRes.data) > 0) {
+            gained += Number(shareRes.data);
+            details.push(`天天分红+${Number(shareRes.data)}`);
+          }
+          await kdCall("WebApi/Promotion/baseDoubleTwelve?", { method: "POST" });
+        } else if (String(daily.id) === "10" && daily.reward_action) {
+          // Watch welfare video (5/5, +150 beans bonus)
+          for (let v = 0; v < 5; v++) {
+            await sleepImpl(Math.min(4000, rotaryDelayMs || 0));
+            await kdCall(`WebApi/NewTaskIos/recordNum?action=${encodeURIComponent(String(daily.reward_action))}`, { method: "GET" });
+          }
+          await sleepImpl(Math.min(500, rotaryDelayMs || 0));
+          const vReward = await kdCall(`WebApi/NewTaskIos/sendTwentyScore?action=${encodeURIComponent(String(daily.reward_action))}`, { method: "GET" });
+          if (vReward && Number(vReward.status) === 1 && Number(vReward.score) > 0) {
+            gained += Number(vReward.score);
+            details.push(`福利视频+${Number(vReward.score)}`);
+          }
+        }
       }
     }
   }
@@ -473,9 +522,56 @@ function formatSummaryLine(result) {
   return parts.join("；");
 }
 
-const USAGE = "用法：node scripts/youth-checkin.cjs [--check] [--rotary 次数] [--rotary-delay-ms 毫秒] [--env 变量名] [--read-env 变量名] [--time-env 变量名] [--json]";
+async function checkinAll({
+  env = process.env,
+  envName = "YOUTH_HEADER",
+  scanPrefix = true,
+  readEnvName = "",
+  timeEnvName = "",
+  checkOnly = false,
+  rotaryCount = 10,
+  rotaryDelayMs = 8000,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = defaultSleep,
+  nowImpl = Date.now,
+  timeoutMs = 15000
+} = {}) {
+  const names = collectHeaderEnvNames(env, { envName, scanPrefix });
+  if (!names.length) {
+    throw new Error(`未配置中青看点 ${envName}，请在 Loon 开启中青看点采集后进入任务中心`);
+  }
+  const accounts = [];
+  for (let i = 0; i < names.length; i++) {
+    const slot = names[i];
+    if (i > 0 && rotaryDelayMs > 0) await sleepImpl(Math.min(3000, rotaryDelayMs));
+    try {
+      const result = await checkin({
+        header: env[slot],
+        readBody: resolvePairedEnv(env, slot, "YOUTH_READ", names.length === 1 ? readEnvName : ""),
+        timeBody: resolvePairedEnv(env, slot, "YOUTH_TIME", names.length === 1 ? timeEnvName : ""),
+        checkOnly,
+        rotaryCount,
+        rotaryDelayMs,
+        fetchImpl,
+        sleepImpl,
+        nowImpl,
+        timeoutMs,
+        envName: slot
+      });
+      accounts.push({ envName: slot, status: "ok", result, message: formatSummaryLine(result) });
+    } catch (error) {
+      accounts.push({ envName: slot, status: "failed", result: null, message: error && error.message ? error.message : String(error) });
+    }
+  }
+  const okCount = accounts.filter(a => a.status === "ok").length;
+  const failedCount = accounts.length - okCount;
+  const totalGained = accounts.reduce((sum, a) => sum + (a.result ? a.result.gained : 0), 0);
+  return { totalAccounts: accounts.length, okCount, failedCount, totalGained, accounts };
+}
 
-module.exports = { checkin, parseYouthHeader, parseReadBodies, resolvePairedEnv, parseCliArgs, formatSummaryLine };
+const USAGE = "用法：node scripts/youth-checkin.cjs [--check] [--rotary 10] [--rotary-delay-ms 8000] [--env 变量名] [--no-scan] [--read-env 变量名] [--time-env 变量名] [--json]";
+
+module.exports = { checkin, checkinAll, collectHeaderEnvNames, parseYouthHeader, parseReadBodies, resolvePairedEnv, parseCliArgs, formatSummaryLine };
 
 if (require.main === module) {
   let options;
@@ -489,19 +585,29 @@ if (require.main === module) {
     if (options.help) {
       console.log(USAGE);
     } else {
-      const readBody = resolvePairedEnv(process.env, options.envName, "YOUTH_READ", options.readEnvName);
-      const timeBody = resolvePairedEnv(process.env, options.envName, "YOUTH_TIME", options.timeEnvName);
-      checkin({
-        header: process.env[options.envName],
-        readBody,
-        timeBody,
+      checkinAll({
+        env: process.env,
+        envName: options.envName,
+        scanPrefix: options.scanPrefix,
+        readEnvName: options.readEnvName,
+        timeEnvName: options.timeEnvName,
         checkOnly: options.checkOnly,
         rotaryCount: options.rotaryCount,
-        rotaryDelayMs: options.rotaryDelayMs,
-        envName: options.envName
-      }).then(result => {
-        if (options.json) console.log(JSON.stringify({ envName: options.envName, ...result }));
-        else console.log(formatSummaryLine(result));
+        rotaryDelayMs: options.rotaryDelayMs
+      }).then(report => {
+        if (options.json) {
+          console.log(JSON.stringify(report));
+        } else if (report.totalAccounts === 1) {
+          const item = report.accounts[0];
+          if (item.status === "ok") console.log(item.message);
+          else console.error(item.message);
+        } else {
+          console.log(`中青看点多账号任务（成功 ${report.okCount}/${report.totalAccounts}，合计 +${report.totalGained} 青豆）`);
+          for (const item of report.accounts) {
+            console.log(`[${item.status === "ok" ? "OK" : "FAIL"}] ${item.envName}: ${item.message}`);
+          }
+        }
+        if (report.failedCount > 0) process.exitCode = 1;
       }).catch(error => {
         if (options.json) console.error(JSON.stringify({ error: error.message, envName: options.envName }));
         else console.error(error.message);

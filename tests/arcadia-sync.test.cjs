@@ -504,8 +504,25 @@ test("captures Youth header, appends deduplicated Youth read bodies, and syncs Y
   await sync.run(f.ctx);
   assert.equal(f.envs.get("YOUTH_READ_" + suffix).value, "p=article_payload_one&p=article_payload_two");
 
+  // 2b) Video/article complete.json POST body also appends to YOUTH_READ
+  f.ctx.now = () => 110000;
+  f.ctx.request = { url: "https://ios.baertt.com/v5/article/complete.json", headers: {}, body: "p=video_payload_three" };
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get("YOUTH_READ_" + suffix).value, "p=article_payload_one&p=article_payload_two&p=video_payload_three");
+
   // 3) Stay duration body syncs under same suffix
   f.ctx.request = { url: "https://ios.baertt.com/v5/user/stay.json", headers: {}, body: "p=stay_payload_abc123" };
   await sync.run(f.ctx);
   assert.equal(f.envs.get("YOUTH_TIME_" + suffix).value, "p=stay_payload_abc123");
+
+  // 4) One-tap init with youth_enabled=true auto-creates main + 2 multi-account Youth cron tasks
+  f.ctx.request = null;
+  f.ctx.scriptName = "Arcadia：一键初始化任务并测试连接";
+  await sync.run(f.ctx);
+  const cronNames = f.crons().map(c => c.name);
+  assert.ok(cronNames.includes(sync.CHECKIN_TASK_NAME));
+  assert.ok(cronNames.includes(sync.YOUTH_TASK_NAME));
+  assert.ok(cronNames.includes(sync.YOUTH_READ_TASK_NAME));
+  assert.equal(f.crons().find(c => c.name === sync.YOUTH_TASK_NAME).cron, "5 */2 * * *");
+  assert.equal(f.crons().find(c => c.name === sync.YOUTH_READ_TASK_NAME).cron, "*/15 7-23 * * *");
 });

@@ -200,9 +200,16 @@ async function runBatchRead({
           : (typeof res.items.score === "number" ? res.items.score : 0);
         if (pts > 0) gained += pts;
       }
+      // Report stay duration during each article cycle until reaching 65+ min (covers 5min +50 & 60min +400 tasks).
+      if (slot.timeBody && (stayMinutes === null || stayMinutes < 65)) {
+        const stayRes = await callBaertt("user/stay.json", { method: "POST", body: slot.timeBody });
+        if (stayRes && Number(stayRes.error_code) === 0 && Number.isFinite(Number(stayRes.time))) {
+          stayMinutes = Math.floor(Number(stayRes.time) / 60);
+        }
+      }
     }
 
-    if (slot.timeBody) {
+    if (slot.timeBody && stayMinutes === null) {
       const stayRes = await callBaertt("user/stay.json", { method: "POST", body: slot.timeBody });
       if (stayRes && Number(stayRes.error_code) === 0 && Number.isFinite(Number(stayRes.time))) {
         stayMinutes = Math.floor(Number(stayRes.time) / 60);

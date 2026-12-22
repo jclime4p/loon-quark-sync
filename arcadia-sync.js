@@ -10,6 +10,12 @@
   var LEGACY_SYNC_TASK_NAME = "自动更新签到仓库（loon-quark-sync）";
   var CHECKIN_TASK_NAME = "多平台每日自动签到（loon-quark-sync）";
   var CHECKIN_SHELL = 'T=""; command -v timeout >/dev/null 2>&1 && T="timeout 15"; if [ -d "' + REPO_DIR + '/.git" ]; then $T git -C "' + REPO_DIR + '" pull --ff-only || true; else $T git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/checkin-all.cjs" --node';
+  var YOUTH_TASK_NAME = "中青看点多账号定时任务（宝箱/转盘/领奖）";
+  var YOUTH_TASK_CRON = "5 */2 * * *";
+  var YOUTH_TASK_SHELL = 'if [ ! -f "' + REPO_DIR + '/scripts/youth-checkin.cjs" ]; then git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/scripts/youth-checkin.cjs" --node';
+  var YOUTH_READ_TASK_NAME = "中青看点多账号定时阅读（刷满60分钟+20篇）";
+  var YOUTH_READ_TASK_CRON = "*/15 7-23 * * *";
+  var YOUTH_READ_TASK_SHELL = 'if [ ! -f "' + REPO_DIR + '/scripts/youth-read.cjs" ]; then git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/scripts/youth-read.cjs" --node';
 
   var CONFIG_NOTICE_KEY = "loon-arcadia-sync:v1:config:notice";
   var TOTAL_BUDGET_MS = 13000;
@@ -113,7 +119,7 @@
       envArg: "youth_read_env",
       defaultEnv: "YOUTH_READ",
       appendDelim: "&",
-      match: /^https:\/\/ios\.baertt\.com\/v5\/article\/info\/get\.json\?/i
+      match: /^https:\/\/ios\.baertt\.com\/v5\/article\/(?:info\/get\.json\?|complete\.json(?:\?|$))/i
     },
     youth_time: {
       id: "youth_time",
@@ -810,45 +816,52 @@
       }
 
       var existingTasks = extractCronList(pageBody.result);
-      var spec = { name: CHECKIN_TASK_NAME, cron: cfg.checkinCron, shell: CHECKIN_SHELL };
+      var specs = [{ name: CHECKIN_TASK_NAME, cron: cfg.checkinCron, shell: CHECKIN_SHELL, syncCron: Boolean(forceUpdateCron) }];
+      if (cfg.enabledMap.youth) {
+        specs.push({ name: YOUTH_TASK_NAME, cron: YOUTH_TASK_CRON, shell: YOUTH_TASK_SHELL, syncCron: false });
+        specs.push({ name: YOUTH_READ_TASK_NAME, cron: YOUTH_READ_TASK_CRON, shell: YOUTH_READ_TASK_SHELL, syncCron: false });
+      }
       var created = 0, updated = 0, ready = 0, cleaned = 0;
 
-      var found = existingTasks.find(function (t) { return t && t.name === spec.name; });
-      if (!found) {
-        var createRes = await requestRaw(
-          "Arcadia",
-          "post",
-          cfg.base + "/cron/v1/create",
-          headers,
-          JSON.stringify({ name: spec.name, cron: spec.cron, shell: spec.shell, active: 1, tags: CRON_TAG }),
-          aliveCheck,
-          true
-        );
-        if (createRes.status === 401 || createRes.status === 403) {
-          return { ok: false, reason: "缺少 cron:manage 权限（未自动建任务）" };
-        }
-        var createBody;
-        try { createBody = JSON.parse(createRes.body); } catch (_) { return { ok: false, reason: "创建任务返回非 JSON" }; }
-        unwrap(createBody, false);
-        created++;
-      } else {
-        var targetCron = forceUpdateCron ? spec.cron : found.cron;
-        if (found.cron !== targetCron || found.shell !== spec.shell) {
-          var updateRes = await requestRaw(
+      for (var sIdx = 0; sIdx < specs.length; sIdx++) {
+        var spec = specs[sIdx];
+        var found = existingTasks.find(function (t) { return t && t.name === spec.name; });
+        if (!found) {
+          var createRes = await requestRaw(
             "Arcadia",
             "post",
-            cfg.base + "/cron/v1/update",
+            cfg.base + "/cron/v1/create",
             headers,
-            JSON.stringify({ id: found.id, name: spec.name, cron: targetCron, shell: spec.shell, active: found.active === 0 ? 0 : 1, tags: found.tags || CRON_TAG }),
+            JSON.stringify({ name: spec.name, cron: spec.cron, shell: spec.shell, active: 1, tags: CRON_TAG }),
             aliveCheck,
             true
           );
-          var updateBody;
-          try { updateBody = JSON.parse(updateRes.body); } catch (_) { return { ok: false, reason: "更新任务返回非 JSON" }; }
-          unwrap(updateBody, false);
-          updated++;
+          if (createRes.status === 401 || createRes.status === 403) {
+            return { ok: false, reason: "缺少 cron:manage 权限（未自动建任务）" };
+          }
+          var createBody;
+          try { createBody = JSON.parse(createRes.body); } catch (_) { return { ok: false, reason: "创建任务返回非 JSON" }; }
+          unwrap(createBody, false);
+          created++;
         } else {
-          ready++;
+          var targetCron = spec.syncCron ? spec.cron : found.cron;
+          if (found.cron !== targetCron || found.shell !== spec.shell) {
+            var updateRes = await requestRaw(
+              "Arcadia",
+              "post",
+              cfg.base + "/cron/v1/update",
+              headers,
+              JSON.stringify({ id: found.id, name: spec.name, cron: targetCron, shell: spec.shell, active: found.active === 0 ? 0 : 1, tags: found.tags || CRON_TAG }),
+              aliveCheck,
+              true
+            );
+            var updateBody;
+            try { updateBody = JSON.parse(updateRes.body); } catch (_) { return { ok: false, reason: "更新任务返回非 JSON" }; }
+            unwrap(updateBody, false);
+            updated++;
+          } else {
+            ready++;
+          }
         }
       }
 
@@ -990,9 +1003,13 @@
         fingerprint = sha256(ym.canonical);
       } else if (platform.id === "youth_read") {
         var yrUrl = String(ctx.request.url || "");
-        var qPos = yrUrl.indexOf("?");
-        if (qPos < 0) return;
-        var yrBody = yrUrl.slice(qPos + 1).split("#", 1)[0].trim();
+        var yrBody = "";
+        if (/article\/info\/get\.json\?/i.test(yrUrl)) {
+          var qPos = yrUrl.indexOf("?");
+          if (qPos >= 0) yrBody = yrUrl.slice(qPos + 1).split("#", 1)[0].trim();
+        } else {
+          yrBody = String(ctx.request.body || "").trim();
+        }
         if (!yrBody || yrBody.length < 8 || yrBody.length > 2048 || /[\s\r\n\x00]|&&/.test(yrBody)) return;
         rawValue = yrBody;
         accountIdentity = "youth_read";
@@ -1287,7 +1304,9 @@
       OWNER: OWNER,
       DEVICE_ID_KEY: DEVICE_ID_KEY,
       LEGACY_SYNC_TASK_NAME: LEGACY_SYNC_TASK_NAME,
-      CHECKIN_TASK_NAME: CHECKIN_TASK_NAME
+      CHECKIN_TASK_NAME: CHECKIN_TASK_NAME,
+      YOUTH_TASK_NAME: YOUTH_TASK_NAME,
+      YOUTH_READ_TASK_NAME: YOUTH_READ_TASK_NAME
     };
   }
 

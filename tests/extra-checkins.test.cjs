@@ -357,8 +357,20 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
     if (url.includes("mission/msgRed.json")) return ok({ success: true, items: { score: 20 } });
     if (url.includes("bereadExtraList")) return ok({ status: 1, data: { taskList: [{ name: "计时红包", status: 1, score: 30 }] } });
     if (url.includes("TimePacket/getReward")) return ok({ code: 1, data: { score: 30 } });
-    if (url.includes("getTaskList")) return ok({ status: 1, list: { daily: [{ status: "1", action: "a1", reward_action: "r1", title: "分享" }] } });
+    if (url.includes("getTaskList")) {
+      return ok({
+        status: 1,
+        list: {
+          daily: [
+            { status: "1", action: "a1", reward_action: "r1", title: "分享" },
+            { status: "0", id: "10", reward_action: "ad_vid_10", title: "看福利视频" }
+          ]
+        }
+      });
+    }
+    if (url.includes("recordNum")) return ok({ status: 1 });
     if (url.includes("getFriendActiveList")) return ok({ error_code: 0, data: { active_list: [] } });
+    if (url.includes("sendTwentyScore?action=ad_vid_10")) return ok({ status: 1, score: 150 });
     if (url.includes("sendTwentyScore")) return ok({ status: 1, score: 40 });
     if (url.includes("openHourRed")) return ok({ code: 1, data: { score: 25, time: 3600 } });
     if (url.includes("invite/shareEnd")) return ok({ code: 1 });
@@ -380,10 +392,24 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
     sleepImpl: async () => {}
   });
   assert.equal(res.state, "signed");
-  assert.equal(res.gained, 50 + 20 + 30 + 40 + 25 + 15 + 10 + 35 + 24);
+  assert.equal(res.gained, 50 + 20 + 30 + 40 + 150 + 25 + 15 + 10 + 35 + 24);
   assert.equal(res.todayTotal, 237);
-  assert.match(youth.formatSummaryLine(res), /本次 \+249 青豆.*今日合计 237 青豆/);
+  assert.match(youth.formatSummaryLine(res), /本次 \+399 青豆.*福利视频\+150.*今日合计 237 青豆/);
   assert.ok(calls[0].headers.Referer.includes("&uid=123456&cookie=ck_abc123&cookie_id=cid999"));
+
+  // Multi-account checkinAll scans YOUTH_HEADER + YOUTH_HEADER_* automatically
+  const multi = await youth.checkinAll({
+    env: {
+      YOUTH_HEADER: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
+      YOUTH_HEADER_2: "&uid=654321&cookie=ck_def456&cookie_id=cid888"
+    },
+    rotaryCount: 1,
+    rotaryDelayMs: 0,
+    fetchImpl,
+    sleepImpl: async () => {}
+  });
+  assert.equal(multi.totalAccounts, 2);
+  assert.equal(multi.okCount, 2);
 });
 
 test("youth-read: batches articles with cursor, skips 200007 dead bodies and reports stay duration", async () => {
