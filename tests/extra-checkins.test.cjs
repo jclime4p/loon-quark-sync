@@ -445,6 +445,59 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
   assert.equal(didCard, true);
   assert.equal(rMorning.gained, 88);
   assert.ok(rMorning.details.includes("早起打卡成功"));
+
+  // Golden Egg replay: runs BEFORE getTaskList, supports encrypted wkandian V5/CommonReward/toGetReward.json & plain baertt JSON
+  const eggOrder = [];
+  const eggFetch = async (url, options = {}) => {
+    eggOrder.push({ url, body: options.body });
+    if (url.includes("NewTaskIos/getSign")) return { ok: true, status: 200, json: async () => ({ status: 1, data: { is_sign: true, sign_day: 3, user: { score: 2000, money: "2.00" } } }) };
+    if (url === "https://kandian.wkandian.com/V5/CommonReward/toGetReward.json") {
+      return { ok: true, status: 200, json: async () => { throw new SyntaxError("encrypted"); } };
+    }
+    if (url === "https://ios.baertt.com/v5/CommonReward/toGetReward.json") {
+      return { ok: true, status: 200, json: async () => ({ success: true, items: { score: 35 } }) };
+    }
+    if (url.includes("getTaskList")) {
+      return { ok: true, status: 200, json: async () => ({ status: 1, list: { daily: [{ status: "1", action: "egg", reward_action: "egg_6", title: "砸6个小视频金蛋" }] } }) };
+    }
+    if (url.includes("sendTwentyScore?action=egg_6")) {
+      return { ok: true, status: 200, json: async () => ({ status: 1, score: 200 }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ status: 0 }) };
+  };
+  const rEggEnc = await youth.checkinAll({
+    env: {
+      YOUTH_HEADER_E1: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
+      YOUTH_EGG_E1: "zqkd_param=egg_enc_11111&zqkd_param=egg_enc_22222"
+    },
+    eggCount: 2,
+    rotaryCount: 0,
+    rotaryDelayMs: 0,
+    punchCard: false,
+    fetchImpl: eggFetch,
+    sleepImpl: async () => {}
+  });
+  assert.equal(rEggEnc.okCount, 1);
+  assert.equal(rEggEnc.accounts[0].result.gained, 200);
+  assert.ok(rEggEnc.accounts[0].result.details.includes("金蛋(已提交2次)"));
+  assert.ok(rEggEnc.accounts[0].result.details.includes("砸6个小视频金蛋+200"));
+  const firstEggIdx = eggOrder.findIndex(c => c.url.includes("toGetReward.json"));
+  const taskListIdx = eggOrder.findIndex(c => c.url.includes("getTaskList"));
+  assert.ok(firstEggIdx > 0 && firstEggIdx < taskListIdx, "golden egg smash must run before getTaskList");
+
+  const rEggPlain = await youth.checkin({
+    header: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
+    eggBody: "p=egg_plain_11111",
+    eggCount: 2,
+    rotaryCount: 0,
+    rotaryDelayMs: 0,
+    punchCard: false,
+    fetchImpl: eggFetch,
+    sleepImpl: async () => {}
+  });
+  assert.equal(rEggPlain.gained, 270);
+  assert.ok(rEggPlain.details.includes("金蛋(2次)+70"));
+  assert.equal(youth.parseCliArgs([], { YOUTH_EGG_COUNT: "0" }).eggCount, 0);
 });
 
 test("youth-read: batches articles with cursor, skips 200007 dead bodies and reports stay duration", async () => {

@@ -235,20 +235,22 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **手动获取**：
   - 抓包「OPPO 商城」小程序进入签到页的 `getSignInDetail?activityId=...` 请求，将请求头里的 `NEWOPPOSID`、`openid` 与 URL 中的 `activityId` 按格式填入 Arcadia `OPPO_COOKIE`：`NEWOPPOSID=xxx; openid=xxx; activityId=xxx; s_channel=program_wx`。
 
-### 3.13 中青看点（`YOUTH_HEADER` + 可选 `YOUTH_READ` / `YOUTH_TIME`）
+### 3.13 中青看点（`YOUTH_HEADER` + 可选 `YOUTH_READ` / `YOUTH_TIME` / `YOUTH_EGG`）
 - **核心字段**：
   - `YOUTH_HEADER`（必需）：`&uid=...&cookie=...&cookie_id=...`
-  - `YOUTH_READ`（可选，多篇自动 `&` 拼接）：阅读文章/视频的 `p=...` 参数（抓越多篇阅读收益越高）
+  - `YOUTH_READ`（可选，多篇自动 `&` 拼接）：阅读文章/视频的 `zqkd_param=` 或 `p=` 参数（抓越多篇阅读收益越高）
   - `YOUTH_TIME`（可选）：阅读时长 `user/stay.json` 的请求体
+  - `YOUTH_EGG`（可选，多个自动 `&` 拼接）：小视频砸金蛋领奖接口 `V5/CommonReward/toGetReward.json` 的 `zqkd_param=` 请求体
 - **Loon 自动抓取（一键开关全自动）**：
   1. 打开 `开启中青看点采集`。
   2. 打开手机 **中青看点 App** → 点底栏 **「我的」** → 点一下顶部的 **「总青豆 / 收益明细 / 提现」** 或 **「阅读时长」**（命中 `kd.youth.cn/html/income/index.html`、`wap/user/balance`、`user/read_timer` 即刻自动校验并同步 `YOUTH_HEADER_*`）。
   3. 再随意点开 **3–10 篇文章或小视频**（每篇停留到倒计时转圈进豆，命中 `kandian.wkandian.com/v5/article/complete.json` 或 `info.json` 时会自动去重追加到同后缀的 `YOUTH_READ_*`）。
+  4. （可选）去 **「小视频」** 频道手动砸 **1–3 个金蛋**（看完广告返回领奖，命中 `kandian.wkandian.com/V5/CommonReward/toGetReward.json` 后会自动去重追加到同后缀的 `YOUTH_EGG_*`）。
 - **从 `elecV2P` 直接迁移（免重新抓包）**：
   - 打开 `elecV2P` 后台「STORE」页（或群晖映射目录 `elecV2P/script/Store/`），把原 `youthheader_zq` 填入 Arcadia `YOUTH_HEADER`、`youth_autoread`（或 `zqgetbody_body`）填入 `YOUTH_READ`、`autotime_zq`（或 `readtime_zq`）填入 `YOUTH_TIME` 即可无缝接管。
 - **Arcadia 全自动满收益定时任务（免手动建任务）**：
-  - 打开 `开启中青看点采集` 后，在 Loon 点一次 **「Arcadia：一键初始化任务并测试连接」**，会自动帮你建好 2 条多账号中青定时任务（自动扫描所有 `YOUTH_HEADER*` / `YOUTH_READ*` / `YOUTH_TIME*` 槽位）：
-    - `中青看点多账号定时任务（宝箱/转盘/领奖）`（Cron `5 */2 * * *`）：每 2 小时跑 1 次（每天 12 轮 × 10 次转盘 = 稳稳跑满 **抽奖赚 100/100 +200**、4 个转盘宝箱、12 次时段宝箱、**看福利视频 5/5 +150**，并自动领取阅读 20 篇/5 分钟/60 分钟完成奖励）
+  - 打开 `开启中青看点采集` 后，在 Loon 点一次 **「Arcadia：一键初始化任务并测试连接」**，会自动帮你建好 2 条多账号中青定时任务（自动扫描所有 `YOUTH_HEADER*` / `YOUTH_READ*` / `YOUTH_TIME*` / `YOUTH_EGG*` 槽位）：
+    - `中青看点多账号定时任务（宝箱/转盘/领奖）`（Cron `5 0,2,4,6,7,9,11,13,15,17,19,21,23 * * *`）：每天 13 轮 × 10 次转盘 = 稳稳跑满 **抽奖赚 100/100 +200**、4 个转盘宝箱、时段宝箱、**看福利视频 5/5 +150**、**打卡赚钱**（每晚 23:05 自动报名，次日 06:05 / 07:05 双保险自动早起打卡并分享；如不想参与可在 Arcadia 设 `YOUTH_PUNCH_CARD=false`）、**砸小视频金蛋**（若已抓 `YOUTH_EGG`，每轮自动重放 2 次并在满 6/6 后自动领取 `+200` 任务奖，可用 `YOUTH_EGG_COUNT=0` 关闭），并自动领取阅读 20 篇/5 分钟/60 分钟完成奖励
     - `中青看点多账号定时阅读（刷满60分钟+20篇）`（Cron `*/15 7-23 * * *`）：早 7 点至晚 11 点每 15 分钟分批读 3 篇并上报阅读时长（自动跑满 **阅读文章 20/20 +200** 与 **阅读 5 分钟/60 分钟 +450**，满 65 分钟后自动停止多余时长上报；同时支持采集小视频 `article/complete.json`）
 
 > 隐私说明：Loon 插件仅读取上述特定认证接口的最小必要凭据，不读取其他站点、请求体或网盘文件内容，也不在日志或本地持久化中保存明文 Cookie/Token。Cookie/Token 本身拥有账号登录权限，请勿泄露给他人，分享 Arcadia 面板日志前也请先脱敏。

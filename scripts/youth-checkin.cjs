@@ -4,9 +4,10 @@
 const KD_HOST = "https://kd.youth.cn/";
 const KD_REFERER_PREFIX = "https://kd.youth.cn/h5/20190301taskcenter/ios/index.html?";
 const BAERTT_HOST = "https://ios.baertt.com/v5/";
+const WKANDIAN_HOST = "https://kandian.wkandian.com/";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const UA_IOS_WEB = "Mozilla/5.0 (iPhone; CPU iPhone OS 14_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
-const UA_KDAPP = "KDApp/2.0.2 (iPhone; iOS 14.5; Scale/3.00)";
+const UA_KDAPP = "KDApp/3.3.5 (iPhone; iOS 17.0; Scale/3.00)";
 
 function defaultSleep(ms) {
   return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
@@ -63,6 +64,9 @@ function parseCliArgs(argv, env = process.env) {
   let explicitEnv = false;
   let scanPrefix = true;
   let punchCard = !(env && String(env.YOUTH_PUNCH_CARD || "").trim().toLowerCase() === "false");
+  let eggCount = (env && env.YOUTH_EGG_COUNT !== undefined && String(env.YOUTH_EGG_COUNT).trim() !== "")
+    ? Number(env.YOUTH_EGG_COUNT)
+    : 2;
   let rotaryCount = 10;
   let rotaryDelayMs = 8000;
   let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
@@ -70,6 +74,7 @@ function parseCliArgs(argv, env = process.env) {
     : "YOUTH_HEADER";
   let readEnvName = "";
   let timeEnvName = "";
+  let eggEnvName = "";
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -96,6 +101,16 @@ function parseCliArgs(argv, env = process.env) {
       timeEnvName = argv[++i].trim();
     } else if (arg.startsWith("--time-env=")) {
       timeEnvName = arg.slice("--time-env=".length).trim();
+    } else if (arg === "--egg-env") {
+      if (i + 1 >= argv.length) throw new Error("参数 --egg-env 缺少环境变量名");
+      eggEnvName = argv[++i].trim();
+    } else if (arg.startsWith("--egg-env=")) {
+      eggEnvName = arg.slice("--egg-env=".length).trim();
+    } else if (arg === "--egg") {
+      if (i + 1 >= argv.length) throw new Error("参数 --egg 缺少次数");
+      eggCount = Number(argv[++i]);
+    } else if (arg.startsWith("--egg=")) {
+      eggCount = Number(arg.slice("--egg=".length));
     } else if (arg === "--rotary") {
       if (i + 1 >= argv.length) throw new Error("参数 --rotary 缺少次数");
       rotaryCount = Number(argv[++i]);
@@ -114,6 +129,10 @@ function parseCliArgs(argv, env = process.env) {
   if (!ENV_NAME_RE.test(envName)) throw new Error("环境变量名不合法，仅允许字母、数字和下划线");
   if (readEnvName && !ENV_NAME_RE.test(readEnvName)) throw new Error("参数 --read-env 不合法");
   if (timeEnvName && !ENV_NAME_RE.test(timeEnvName)) throw new Error("参数 --time-env 不合法");
+  if (eggEnvName && !ENV_NAME_RE.test(eggEnvName)) throw new Error("参数 --egg-env 不合法");
+  if (!Number.isInteger(eggCount) || eggCount < 0 || eggCount > 6) {
+    throw new Error("参数 --egg 应为 0 至 6 的整数");
+  }
   if (!Number.isInteger(rotaryCount) || rotaryCount < 0 || rotaryCount > 30) {
     throw new Error("参数 --rotary 应为 0 至 30 的整数");
   }
@@ -122,7 +141,7 @@ function parseCliArgs(argv, env = process.env) {
   }
   if (explicitEnv) scanPrefix = false;
 
-  return { checkOnly, json, help, scanPrefix, punchCard, envName, readEnvName, timeEnvName, rotaryCount, rotaryDelayMs };
+  return { checkOnly, json, help, scanPrefix, punchCard, eggCount, envName, readEnvName, timeEnvName, eggEnvName, rotaryCount, rotaryDelayMs };
 }
 
 function collectHeaderEnvNames(env = process.env, { envName = "YOUTH_HEADER", scanPrefix = true } = {}) {
@@ -168,8 +187,10 @@ async function checkin({
   header,
   readBody = "",
   timeBody = "",
+  eggBody = "",
   checkOnly = false,
   punchCard = true,
+  eggCount = 2,
   rotaryCount = 5,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -181,6 +202,7 @@ async function checkin({
   const auth = parseYouthHeader(header, envName);
   const readList = parseReadBodies(readBody);
   const firstReadBody = readList[0] || "";
+  const eggList = parseReadBodies(eggBody);
   const stayBody = typeof timeBody === "string" && timeBody.trim() && !/[\r\n\x00]/.test(timeBody.trim())
     ? timeBody.trim()
     : "";
@@ -242,11 +264,15 @@ async function checkin({
     }
   }
 
-  async function baerttPost(apiPath, body) {
+  async function baerttPost(apiPath, body, { wkandianPath } = {}) {
     if (!body) return null;
+    const isWkandian = body.startsWith("zqkd_param=");
+    const targetUrl = isWkandian
+      ? WKANDIAN_HOST + (wkandianPath || ("v5/" + apiPath))
+      : BAERTT_HOST + apiPath;
     try {
       return await requestJson(
-        BAERTT_HOST + apiPath,
+        targetUrl,
         {
           method: "POST",
           headers: {
@@ -259,6 +285,30 @@ async function checkin({
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  async function appRewardPost(body) {
+    if (!body) return { ok: false, json: null };
+    const isWkandian = body.startsWith("zqkd_param=");
+    const targetUrl = isWkandian
+      ? WKANDIAN_HOST + "V5/CommonReward/toGetReward.json"
+      : BAERTT_HOST + "CommonReward/toGetReward.json";
+    try {
+      const response = await fetchImpl(targetUrl, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          "User-Agent": UA_KDAPP,
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body
+      });
+      if (!response.ok) return { ok: false, json: null };
+      try { return { ok: true, json: await response.json() }; } catch (_) { return { ok: true, json: null }; }
+    } catch (_) {
+      return { ok: false, json: null };
     }
   }
 
@@ -348,6 +398,42 @@ async function checkin({
           }
         }
       }
+    }
+  }
+
+  // 3b. Small-video Golden Egg smash replay (run BEFORE getTaskList so 6/6 +200 bonus is claimed right away)
+  if (eggList.length > 0 && eggCount > 0) {
+    const startIdx = eggList.length > 1 ? beijingHour(nowImpl()) % eggList.length : 0;
+    let eggPts = 0;
+    let eggOk = 0;
+    let eggEnc = 0;
+    for (let e = 0; e < eggCount; e++) {
+      if (e > 0 && rotaryDelayMs > 0) await sleepImpl(Math.min(3000, rotaryDelayMs));
+      const payload = eggList[(startIdx + e) % eggList.length];
+      const eRes = await appRewardPost(payload);
+      if (!eRes.ok) continue;
+      const ej = eRes.json;
+      if (ej) {
+        const pts = Number(
+          (ej.items && (ej.items.score ?? ej.items.gold ?? ej.items.reward)) ??
+          (ej.data && (ej.data.score ?? ej.data.gold ?? ej.data.reward)) ??
+          ej.score ?? 0
+        ) || 0;
+        if (pts > 0) {
+          eggPts += pts;
+          eggOk++;
+        } else if (ej.success === true || String(ej.error_code) === "0" || Number(ej.status) === 1) {
+          eggOk++;
+        }
+      } else {
+        eggEnc++;
+      }
+    }
+    if (eggPts > 0) {
+      gained += eggPts;
+      details.push(`金蛋(${eggOk}次)+${eggPts}`);
+    } else if (eggEnc > 0 || eggOk > 0) {
+      details.push(`金蛋(已提交${eggEnc + eggOk}次)`);
     }
   }
 
@@ -569,8 +655,10 @@ async function checkinAll({
   scanPrefix = true,
   readEnvName = "",
   timeEnvName = "",
+  eggEnvName = "",
   checkOnly = false,
   punchCard = true,
+  eggCount = 2,
   rotaryCount = 10,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -591,8 +679,10 @@ async function checkinAll({
         header: env[slot],
         readBody: resolvePairedEnv(env, slot, "YOUTH_READ", names.length === 1 ? readEnvName : ""),
         timeBody: resolvePairedEnv(env, slot, "YOUTH_TIME", names.length === 1 ? timeEnvName : ""),
+        eggBody: resolvePairedEnv(env, slot, "YOUTH_EGG", names.length === 1 ? eggEnvName : ""),
         checkOnly,
         punchCard,
+        eggCount,
         rotaryCount,
         rotaryDelayMs,
         fetchImpl,
@@ -612,7 +702,7 @@ async function checkinAll({
   return { totalAccounts: accounts.length, okCount, failedCount, totalGained, accounts };
 }
 
-const USAGE = "用法：node scripts/youth-checkin.cjs [--check] [--rotary 10] [--rotary-delay-ms 8000] [--env 变量名] [--no-scan] [--read-env 变量名] [--time-env 变量名] [--json]";
+const USAGE = "用法：node scripts/youth-checkin.cjs [--check] [--egg 2] [--rotary 10] [--rotary-delay-ms 8000] [--no-punch-card] [--env 变量名] [--no-scan] [--read-env 变量名] [--time-env 变量名] [--egg-env 变量名] [--json]";
 
 module.exports = { checkin, checkinAll, collectHeaderEnvNames, parseYouthHeader, parseReadBodies, resolvePairedEnv, parseCliArgs, formatSummaryLine };
 
@@ -634,8 +724,10 @@ if (require.main === module) {
         scanPrefix: options.scanPrefix,
         readEnvName: options.readEnvName,
         timeEnvName: options.timeEnvName,
+        eggEnvName: options.eggEnvName,
         checkOnly: options.checkOnly,
         punchCard: options.punchCard,
+        eggCount: options.eggCount,
         rotaryCount: options.rotaryCount,
         rotaryDelayMs: options.rotaryDelayMs
       }).then(report => {

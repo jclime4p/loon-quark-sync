@@ -132,6 +132,16 @@
       defaultEnv: "YOUTH_TIME",
       match: /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/user\/(?:app_)?stay(?:\.json)?(?:\?|$)/i
     },
+    youth_egg: {
+      id: "youth_egg",
+      label: "中青金蛋奖励包",
+      subOf: "youth",
+      enabledArg: "youth_enabled",
+      envArg: "youth_egg_env",
+      defaultEnv: "YOUTH_EGG",
+      appendDelim: "&",
+      match: /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/CommonReward\/toGetReward(?:\.json)?(?:\?|$)/i
+    },
     skland: {
       id: "skland",
       label: "森空岛",
@@ -1026,6 +1036,12 @@
         rawValue = ytBody;
         accountIdentity = "youth_time";
         fingerprint = sha256("yt:" + ytBody);
+      } else if (platform.id === "youth_egg") {
+        var yeBody = String(ctx.request.body || "").trim();
+        if (!yeBody || yeBody.length < 8 || yeBody.length > 4096 || /[\s\r\n\x00]|&&/.test(yeBody)) return;
+        rawValue = yeBody;
+        accountIdentity = "youth_egg";
+        fingerprint = sha256("ye:" + yeBody);
       } else if (platform.id === "skland") {
         if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
         var skResp;
@@ -1087,7 +1103,7 @@
       var state = read(pKey);
       if (platform.id === "sf" && extraMeta.sfKind === "cookie" && state.kind === "url") return;
       if (state.fingerprint === fingerprint && now - state.syncedAt < DEDUPE_TTL_MS) return;
-      var effectiveCooldown = platform.id === "youth_read" ? Math.min(cfg.cooldown, 3000) : cfg.cooldown;
+      var effectiveCooldown = (platform.id === "youth_read" || platform.id === "youth_egg") ? Math.min(cfg.cooldown, 3000) : cfg.cooldown;
       if (!(platform.id === "sf" && extraMeta.sfKind === "url" && state.kind !== "url")) {
         if (state.attemptAt && now - state.attemptAt < effectiveCooldown) return;
       }
@@ -1281,6 +1297,8 @@
       if (upsertRes.status !== "unchanged" || !state.syncedAt) {
         if (platform.id === "youth_read") {
           tell("中青阅读包已追加同步（共 " + (upsertRes.itemCount || 1) + " 个）到 " + upsertRes.envName);
+        } else if (platform.id === "youth_egg") {
+          tell("中青金蛋包已追加同步（共 " + (upsertRes.itemCount || 1) + " 个）到 " + upsertRes.envName);
         } else {
           var verb = upsertRes.status === "updated" ? "已覆盖更新到 " : "已同步到 ";
           tell(platform.label + "凭据验证通过，" + verb + upsertRes.envName);
