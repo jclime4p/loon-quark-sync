@@ -5,17 +5,19 @@
   var ACCEPTED_OWNERS = [OWNER, "loon-quark-sync:v1", "loon-thermo-sync:v1"];
   var DEVICE_ID_KEY = "loon-arcadia-sync:v1:device-id";
   var REPO_URL = "https://github.com/jclime4p/loon-quark-sync.git";
+  var REPO_PATH = "jclime4p/loon-quark-sync.git";
   var REPO_DIR = "/arcadia/scripts/loon-quark-sync";
   var CRON_TAG = "loon-arcadia-sync";
   var LEGACY_SYNC_TASK_NAME = "自动更新签到仓库（loon-quark-sync）";
   var CHECKIN_TASK_NAME = "多平台每日自动签到（loon-quark-sync）";
-  var CHECKIN_SHELL = 'T=""; command -v timeout >/dev/null 2>&1 && T="timeout 15"; if [ -d "' + REPO_DIR + '/.git" ]; then $T git -C "' + REPO_DIR + '" pull --ff-only || true; else $T git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/checkin-all.cjs" --node';
+  var REPO_URLS_INIT = 'D="' + REPO_DIR + '"; T=""; command -v timeout >/dev/null 2>&1 && T="timeout 15"; URLS="' + REPO_URL + ' https://gh-proxy.com/' + REPO_URL + ' https://ghproxy.net/' + REPO_URL + ' https://bgithub.xyz/' + REPO_PATH + '"; [ -n "$GH_PROXY" ] && URLS="${GH_PROXY%/}/' + REPO_URL + ' $URLS";';
+  var CHECKIN_SHELL = REPO_URLS_INIT + ' if [ -d "$D/.git" ]; then for U in $URLS; do $T git -C "$D" pull --ff-only "$U" main && break; done || true; else for U in $URLS; do rm -rf "$D"; $T git clone --depth 1 "$U" "$D" && break; done; fi && arcadia run "' + REPO_DIR + '/checkin-all.cjs" --node';
   var YOUTH_TASK_NAME = "中青看点多账号定时任务（宝箱/转盘/领奖）";
   var YOUTH_TASK_CRON = "5 */2 * * *";
-  var YOUTH_TASK_SHELL = 'if [ ! -f "' + REPO_DIR + '/scripts/youth-checkin.cjs" ]; then git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/scripts/youth-checkin.cjs" --node';
+  var YOUTH_TASK_SHELL = REPO_URLS_INIT + ' if [ ! -f "$D/scripts/youth-checkin.cjs" ]; then for U in $URLS; do rm -rf "$D"; $T git clone --depth 1 "$U" "$D" && break; done; fi && arcadia run "' + REPO_DIR + '/scripts/youth-checkin.cjs" --node';
   var YOUTH_READ_TASK_NAME = "中青看点多账号定时阅读（刷满60分钟+20篇）";
   var YOUTH_READ_TASK_CRON = "*/15 7-23 * * *";
-  var YOUTH_READ_TASK_SHELL = 'if [ ! -f "' + REPO_DIR + '/scripts/youth-read.cjs" ]; then git clone --depth 1 "' + REPO_URL + '" "' + REPO_DIR + '"; fi && arcadia run "' + REPO_DIR + '/scripts/youth-read.cjs" --node';
+  var YOUTH_READ_TASK_SHELL = REPO_URLS_INIT + ' if [ ! -f "$D/scripts/youth-read.cjs" ]; then for U in $URLS; do rm -rf "$D"; $T git clone --depth 1 "$U" "$D" && break; done; fi && arcadia run "' + REPO_DIR + '/scripts/youth-read.cjs" --node';
 
   var CONFIG_NOTICE_KEY = "loon-arcadia-sync:v1:config:notice";
   var TOTAL_BUDGET_MS = 13000;

@@ -131,7 +131,8 @@ test("one-tap init syncs BARK_URL, creates single self-updating checkin cron tas
   assert.equal(f.crons().length, 1);
   assert.equal(f.crons()[0].name, sync.CHECKIN_TASK_NAME);
   assert.equal(f.crons()[0].cron, "20 8 * * *");
-  assert.ok(f.crons()[0].shell.includes("pull --ff-only || true"));
+  assert.ok(f.crons()[0].shell.includes('pull --ff-only "$U" main'));
+  assert.ok(f.crons()[0].shell.includes("gh-proxy.com"));
   assert.ok(f.crons()[0].shell.includes("timeout 15"));
   assert.ok(f.crons()[0].shell.includes('arcadia run "/arcadia/scripts/loon-quark-sync/checkin-all.cjs" --node'));
   assert.match(f.notifications[0], /Arcadia 连接正常.*Bark 推送已同步.*新建 1 个.*已清理旧拉库任务 1 个/);
