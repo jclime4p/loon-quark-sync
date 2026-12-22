@@ -7,4 +7,6 @@ research/
 cookies*
 *.log
 .thermo-state.json
+.youth-state.json
 *.state.json
+youth/

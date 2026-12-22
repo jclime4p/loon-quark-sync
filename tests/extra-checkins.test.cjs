@@ -8,6 +8,8 @@ const cloud189 = require("../scripts/cloud189-checkin.cjs");
 const netease = require("../scripts/netease-checkin.cjs");
 const sf = require("../scripts/sf-checkin.cjs");
 const oppo = require("../scripts/oppo-checkin.cjs");
+const youth = require("../scripts/youth-checkin.cjs");
+const youthRead = require("../scripts/youth-read.cjs");
 const bilibili = require("../scripts/bilibili-checkin.cjs");
 const tieba = require("../scripts/tieba-checkin.cjs");
 const skland = require("../scripts/skland-checkin.cjs");
@@ -340,4 +342,74 @@ test("oppo: queries sign-in detail, signs in when unsigned, auto-discovers activ
 
   assert.equal(oppo.extractActivityIdFromHtml('{"activityId":"1900123456789012345"}'), "1900123456789012345");
   assert.throws(() => oppo.parseCredential("openid=wx1; activityId=123456"), /NEWOPPOSID 或 TOKENSID/);
+});
+
+// --- Zhongqing Kandian (Youth) ---
+test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads balance", async () => {
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url, method: options.method || "GET", headers: options.headers || {}, body: options.body });
+    const ok = json => ({ ok: true, status: 200, json: async () => json });
+    if (url.includes("NewTaskIos/getSign")) {
+      return ok({ status: 1, data: { is_sign: false, sign_day: 2, user: { score: 1000, money: "1.50" } } });
+    }
+    if (url.includes("NewTaskIos/sign")) return ok({ status: 1, score: 50, nextScore: 60 });
+    if (url.includes("mission/msgRed.json")) return ok({ success: true, items: { score: 20 } });
+    if (url.includes("bereadExtraList")) return ok({ status: 1, data: { taskList: [{ name: "计时红包", status: 1, score: 30 }] } });
+    if (url.includes("TimePacket/getReward")) return ok({ code: 1, data: { score: 30 } });
+    if (url.includes("getTaskList")) return ok({ status: 1, list: { daily: [{ status: "1", action: "a1", reward_action: "r1", title: "分享" }] } });
+    if (url.includes("getFriendActiveList")) return ok({ error_code: 0, data: { active_list: [] } });
+    if (url.includes("sendTwentyScore")) return ok({ status: 1, score: 40 });
+    if (url.includes("openHourRed")) return ok({ code: 1, data: { score: 25, time: 3600 } });
+    if (url.includes("invite/shareEnd")) return ok({ code: 1 });
+    if (url.includes("listsNewTag")) return ok({ status: 1, data: { items: [] } });
+    if (url.includes("getAdVideoReward")) return ok({ status: 1, score: 15 });
+    if (url.includes("GameVideoReward.json")) return ok({ success: true, items: { score: 10 } });
+    if (url.includes("article/complete.json")) return ok({ error_code: "0", items: { read_score: 35 } });
+    if (url.includes("turnRotary")) return ok({ status: 1, data: { score: 12, remainTurn: 99, doubleNum: 0, chestOpen: [] } });
+    if (url.includes("wap/user/balance")) return ok({ status: 0, history: [{ score: 237 }] });
+    return ok({ status: 0 });
+  };
+
+  const res = await youth.checkin({
+    header: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
+    readBody: "p=article_body_1&p=article_body_2",
+    rotaryCount: 2,
+    rotaryDelayMs: 0,
+    fetchImpl,
+    sleepImpl: async () => {}
+  });
+  assert.equal(res.state, "signed");
+  assert.equal(res.gained, 50 + 20 + 30 + 40 + 25 + 15 + 10 + 35 + 24);
+  assert.equal(res.todayTotal, 237);
+  assert.match(youth.formatSummaryLine(res), /本次 \+249 青豆.*今日合计 237 青豆/);
+  assert.ok(calls[0].headers.Referer.includes("&uid=123456&cookie=ck_abc123&cookie_id=cid999"));
+});
+
+test("youth-read: batches articles with cursor, skips 200007 dead bodies and reports stay duration", async () => {
+  const fetchImpl = async (url) => {
+    const ok = json => ({ ok: true, status: 200, json: async () => json });
+    if (url.includes("article/info/get.json?p=dead_art_0001")) return ok({ error_code: "200007", message: "invalid" });
+    if (url.includes("article/info/get.json")) return ok({ error_code: 0, url: "https://x/123", description: "d", account: { name: "a" }, ctype: 0 });
+    if (url.includes("article/complete.json")) return ok({ error_code: "0", items: { read_score: 40 } });
+    if (url.includes("user/stay.json")) return ok({ error_code: 0, time: 1800 });
+    return ok({});
+  };
+  const report = await youthRead.runBatchRead({
+    env: {
+      YOUTH_READ_A1: "p=dead_art_0001&p=live_art_0002&p=live_art_0003",
+      YOUTH_TIME_A1: "p=stay_body_12345"
+    },
+    batch: 3,
+    delayMs: 0,
+    infoDelayMs: 0,
+    stateFile: null,
+    fetchImpl,
+    sleepImpl: async () => {}
+  });
+  assert.equal(report.totalReads, 2);
+  assert.equal(report.totalGained, 80);
+  assert.equal(report.slots[0].deadMarked, 1);
+  assert.equal(report.slots[0].stayMinutes, 30);
+  assert.match(youthRead.formatSummaryLine(report), /\+80 青豆.*阅读时长 30 分钟/);
 });

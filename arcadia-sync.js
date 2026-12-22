@@ -1,4 +1,4 @@
-/* Unified Loon -> Arcadia credential sync & auto-bootstrap (12 platforms). Zero remote deps; never logs credentials. */
+/* Unified Loon -> Arcadia credential sync & auto-bootstrap (13 platforms). Zero remote deps; never logs credentials. */
 (function () {
   "use strict";
   var OWNER = "loon-arcadia-sync:v1";
@@ -95,6 +95,34 @@
       defaultEnv: "OPPO_COOKIE",
       match: /^https:\/\/(?:hd\.opposhop\.cn\/api|msec\.opposhop\.cn)\/cn\/oapi\/marketing\/cumulativeSignIn\/(?:getSignInDetail|signIn)\/?(?:\?|$)/i,
       validateUrl: "https://hd.opposhop.cn/api/cn/oapi/marketing/cumulativeSignIn/getSignInDetail"
+    },
+    youth: {
+      id: "youth",
+      label: "中青看点",
+      enabledArg: "youth_enabled",
+      envArg: "youth_env",
+      defaultEnv: "YOUTH_HEADER",
+      match: /^https:\/\/kd\.youth\.cn\/WebApi\/NewTaskIos\/(?:getTaskList|getSign)(?:\?|$)/i,
+      validateUrl: "https://kd.youth.cn/WebApi/NewTaskIos/getSign"
+    },
+    youth_read: {
+      id: "youth_read",
+      label: "中青阅读包",
+      subOf: "youth",
+      enabledArg: "youth_enabled",
+      envArg: "youth_read_env",
+      defaultEnv: "YOUTH_READ",
+      appendDelim: "&",
+      match: /^https:\/\/ios\.baertt\.com\/v5\/article\/info\/get\.json\?/i
+    },
+    youth_time: {
+      id: "youth_time",
+      label: "中青阅读时长",
+      subOf: "youth",
+      enabledArg: "youth_enabled",
+      envArg: "youth_time_env",
+      defaultEnv: "YOUTH_TIME",
+      match: /^https:\/\/ios\.baertt\.com\/v5\/user\/stay\.json(?:\?|$)/i
     },
     skland: {
       id: "skland",
@@ -431,7 +459,7 @@
       var m = value.match(/\bBearer[ \t]+/gi);
       return !!(m && m.length > 1);
     }
-    if (platformId === "bark" || platformId === "alipan" || platformId === "skland") return false;
+    if (platformId === "bark" || platformId === "alipan" || platformId === "skland" || platformId === "youth" || platformId === "youth_read" || platformId === "youth_time") return false;
     var counts = {};
     value.split(";").forEach(function (part) {
       var at = part.indexOf("=");
@@ -572,6 +600,24 @@
     };
   }
 
+  function extractYouthHeader(url, headers) {
+    var sources = [String(header(headers, "referer") || ""), String(url || "")];
+    for (var i = 0; i < sources.length; i++) {
+      var src = sources[i];
+      if (!src) continue;
+      var uidM = /(?:[?&]|^)uid=(\d{4,20})(?:&|$)/.exec(src);
+      var ckM = /(?:[?&]|^)cookie=([_a-zA-Z0-9-]{6,256})(?:&|$)/.exec(src);
+      var idM = /(?:[?&]|^)cookie_id=([a-zA-Z0-9]{4,128})(?:&|$)/.exec(src);
+      if (uidM && ckM && idM) {
+        return {
+          uid: uidM[1],
+          canonical: "&uid=" + uidM[1] + "&cookie=" + ckM[1] + "&cookie_id=" + idM[1]
+        };
+      }
+    }
+    return null;
+  }
+
   function extractCronList(result) {
     if (Array.isArray(result)) return result;
     if (result && typeof result === "object") {
@@ -678,7 +724,7 @@
       return { data: data, headers: res.headers, status: res.status };
     }
 
-    async function upsertArcadiaEnv(envName, baseEnvName, value, platformId, aliveCheck, preferBareForJd) {
+    async function upsertArcadiaEnv(envName, baseEnvName, value, platformId, aliveCheck, preferBareForJd, appendDelim) {
       var headers = { "api-token": cfg.token, "Content-Type": "application/json", Accept: "application/json" };
       async function queryByName(qName) {
         var res = await requestJson("Arcadia", "get", cfg.base + "/env/v1/query?name=" + encodeURIComponent(qName), headers, undefined, aliveCheck);
@@ -687,7 +733,7 @@
 
       var queryKey = baseEnvName || envName;
       var initialResult = await queryByName(queryKey);
-      if (baseEnvName) {
+      if (baseEnvName && !appendDelim) {
         var alreadyHolding = findSameValueRow(initialResult, baseEnvName, value);
         if (alreadyHolding) {
           return { status: "unchanged", envName: alreadyHolding.type };
@@ -713,10 +759,25 @@
         existing = selectEnv(await queryByName(targetName), targetName, platformId);
       }
 
-      if (!existing || existing.value !== value) {
+      var nextValue = value;
+      var itemCount = 1;
+      if (appendDelim && existing && existing.value) {
+        var existingItems = existing.value.split(appendDelim).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (existingItems.indexOf(value) !== -1) {
+          return { status: "unchanged", envName: targetName, itemCount: existingItems.length };
+        }
+        existingItems.push(value);
+        while (existingItems.length > 40 || existingItems.join(appendDelim).length > 15000) {
+          existingItems.shift();
+        }
+        nextValue = existingItems.join(appendDelim);
+        itemCount = existingItems.length;
+      }
+
+      if (!existing || existing.value !== nextValue) {
         var data = existing
-          ? { id: existing.id, type: targetName, value: value }
-          : { type: targetName, value: value, description: OWNER, enable: 1 };
+          ? { id: existing.id, type: targetName, value: nextValue }
+          : { type: targetName, value: nextValue, description: OWNER, enable: 1 };
         var writeRes = await requestJson(
           "Arcadia",
           "post",
@@ -727,10 +788,10 @@
         );
         unwrap(writeRes.data);
         var saved = selectEnv(await queryByName(targetName), targetName, platformId);
-        if (!saved || saved.value !== value) fail("写入 " + targetName + " 后核对不一致，请稍后重试");
-        return { status: existing ? "updated" : "created", envName: targetName };
+        if (!saved || saved.value !== nextValue) fail("写入 " + targetName + " 后核对不一致，请稍后重试");
+        return { status: existing ? "updated" : "created", envName: targetName, itemCount: itemCount };
       }
-      return { status: "unchanged", envName: targetName };
+      return { status: "unchanged", envName: targetName, itemCount: itemCount };
     }
 
     async function ensureCronTasks(aliveCheck, forceUpdateCron) {
@@ -861,7 +922,7 @@
             summaryParts.push(cronStatus.reason);
           }
         }
-        var enabledNames = Object.keys(PLATFORMS).filter(function (id) { return cfg.enabledMap[id]; }).map(function (id) { return PLATFORMS[id].label; });
+        var enabledNames = Object.keys(PLATFORMS).filter(function (id) { return !PLATFORMS[id].subOf && cfg.enabledMap[id]; }).map(function (id) { return PLATFORMS[id].label; });
         summaryParts.push(enabledNames.length ? "已开启采集：" + enabledNames.join("/") : "尚未开启任何平台采集开关");
         tell(summaryParts.join("；"), "Arcadia 一键初始化");
         return;
@@ -874,7 +935,7 @@
       var rawValue = "";
       var fingerprint = "";
       var accountIdentity = "";
-      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null, sfKind: "", oppoMeta: null };
+      var extraMeta = { cookieMap: null, thermoReply: null, quarkMobile: null, sfKind: "", oppoMeta: null, youthMeta: null };
 
       if (platform.id === "quark") {
         var qm = extractQuarkMobileParams(ctx.request.url || "", ctx.request.headers);
@@ -920,6 +981,28 @@
         rawValue = om.value;
         accountIdentity = om.openid ? ("wx:" + om.openid) : (om.newOppoSid || om.tokenSid);
         fingerprint = sha256((om.newOppoSid || om.tokenSid) + "\n" + om.openid + "\n" + om.activityId);
+      } else if (platform.id === "youth") {
+        var ym = extractYouthHeader(ctx.request.url || "", ctx.request.headers);
+        if (!ym) return;
+        extraMeta.youthMeta = ym;
+        rawValue = ym.canonical;
+        accountIdentity = "uid:" + ym.uid;
+        fingerprint = sha256(ym.canonical);
+      } else if (platform.id === "youth_read") {
+        var yrUrl = String(ctx.request.url || "");
+        var qPos = yrUrl.indexOf("?");
+        if (qPos < 0) return;
+        var yrBody = yrUrl.slice(qPos + 1).split("#", 1)[0].trim();
+        if (!yrBody || yrBody.length < 8 || yrBody.length > 2048 || /[\s\r\n\x00]|&&/.test(yrBody)) return;
+        rawValue = yrBody;
+        accountIdentity = "youth_read";
+        fingerprint = sha256("yr:" + yrBody);
+      } else if (platform.id === "youth_time") {
+        var ytBody = String(ctx.request.body || "").trim();
+        if (!ytBody || ytBody.length < 8 || ytBody.length > 2048 || /[\r\n\x00]|&&/.test(ytBody)) return;
+        rawValue = ytBody;
+        accountIdentity = "youth_time";
+        fingerprint = sha256("yt:" + ytBody);
       } else if (platform.id === "skland") {
         if (!isResponseEvent || Number(ctx.response.status) !== 200) return;
         var skResp;
@@ -981,8 +1064,9 @@
       var state = read(pKey);
       if (platform.id === "sf" && extraMeta.sfKind === "cookie" && state.kind === "url") return;
       if (state.fingerprint === fingerprint && now - state.syncedAt < DEDUPE_TTL_MS) return;
+      var effectiveCooldown = platform.id === "youth_read" ? Math.min(cfg.cooldown, 3000) : cfg.cooldown;
       if (!(platform.id === "sf" && extraMeta.sfKind === "url" && state.kind !== "url")) {
-        if (state.attemptAt && now - state.attemptAt < cfg.cooldown) return;
+        if (state.attemptAt && now - state.attemptAt < effectiveCooldown) return;
       }
       if (read(lock).until > now) return;
 
@@ -1106,6 +1190,16 @@
             fail("OPPO 商城登录态验证失败（code=" + String(oRes.data && oRes.data.code !== undefined ? oRes.data.code : "?") + "），请重新打开小程序签到页");
           }
         }
+      } else if (platform.id === "youth") {
+        var yRes = await requestJson("中青看点", "post", platform.validateUrl + "?uid=" + encodeURIComponent(extraMeta.youthMeta.uid), {
+          Accept: "*/*",
+          Referer: "https://kd.youth.cn/h5/20190301taskcenter/ios/index.html?" + rawValue,
+          "User-Agent": UA_MOBILE,
+          "X-Requested-With": "XMLHttpRequest"
+        }, "", alive);
+        if (!yRes.data || Number(yRes.data.status) !== 1 || !yRes.data.data || !yRes.data.data.user) {
+          fail("中青看点登录态验证失败，请在中青看点 App 进入任务中心重新获取");
+        }
       } else if (platform.id === "skland") {
         var sRes = await requestJson("森空岛", "post", platform.validateUrl, {
           "Content-Type": "application/json", Accept: "application/json", "User-Agent": UA_MOBILE
@@ -1141,7 +1235,7 @@
       }
 
       var targetEnvName = deterministicSlotEnv(platform, cfg, accountIdentity, ctx.read, ctx.write, ctx.deviceInfo);
-      var upsertRes = await upsertArcadiaEnv(targetEnvName, platform.defaultEnv, rawValue, platform.id, alive, platform.preferBareEnv);
+      var upsertRes = await upsertArcadiaEnv(targetEnvName, platform.defaultEnv, rawValue, platform.id, alive, platform.preferBareEnv, platform.appendDelim);
 
       alive();
       if (!cfg.explicitEnvs[platform.id] && !cfg.deviceSuffix) {
@@ -1149,8 +1243,12 @@
       }
       write(pKey, { fingerprint: fingerprint, syncedAt: ctx.now(), attemptAt: now, kind: extraMeta.sfKind || undefined });
       if (upsertRes.status !== "unchanged" || !state.syncedAt) {
-        var verb = upsertRes.status === "updated" ? "已覆盖更新到 " : "已同步到 ";
-        tell(platform.label + "凭据验证通过，" + verb + upsertRes.envName);
+        if (platform.id === "youth_read") {
+          tell("中青阅读包已追加同步（共 " + (upsertRes.itemCount || 1) + " 个）到 " + upsertRes.envName);
+        } else {
+          var verb = upsertRes.status === "updated" ? "已覆盖更新到 " : "已同步到 ";
+          tell(platform.label + "凭据验证通过，" + verb + upsertRes.envName);
+        }
       }
     } catch (error) {
       if (ctx.active()) {

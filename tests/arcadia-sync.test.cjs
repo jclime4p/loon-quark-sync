@@ -378,7 +378,7 @@ test("disabled platform performs zero network calls and reset clears all platfor
   await sync.run(f.ctx);
   assert.equal(f.store.has(cfg.platformKey("quark")), false);
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
-  assert.match(f.notifications[0], /已清除本机 12 个平台/);
+  assert.match(f.notifications[0], /已清除本机 15 个平台/);
 });
 
 test("captures Quark mobile App kps/sign/vcode credentials and gives clear guidance when web cap_sign is absent", async () => {
@@ -468,4 +468,44 @@ test("captures OPPO Mall mini-program NEWOPPOSID + openid + activityId and valid
   const oppoEntry = [...f.envs.entries()].find(([k]) => k.startsWith("OPPO_COOKIE_"));
   assert.ok(oppoEntry);
   assert.equal(oppoEntry[1].value, "NEWOPPOSID=oppo_sid_abc; openid=wx_open_999; activityId=1838147945355288576; s_channel=program_wx; bp=b371ce270f7509f0");
+});
+
+test("captures Youth header, appends deduplicated Youth read bodies, and syncs Youth stay body on shared device slot", async () => {
+  const f = fixture({
+    args: { youth_enabled: true },
+    httpOverride: (method, request) => {
+      if (request.url === "https://kd.youth.cn/WebApi/NewTaskIos/getSign?uid=123456") {
+        return { status: 200, headers: {}, body: JSON.stringify({ status: 1, data: { user: { score: 500 } } }) };
+      }
+      return null;
+    }
+  });
+  delete f.ctx.args.youth_env;
+
+  // 1) Task center header
+  f.ctx.request = {
+    url: "https://kd.youth.cn/WebApi/NewTaskIos/getTaskList?foo=1",
+    headers: { Referer: "https://kd.youth.cn/h5/20190301taskcenter/ios/index.html?&uid=123456&cookie=ck_xyz789&cookie_id=cid555" }
+  };
+  f.ctx.response = null;
+  await sync.run(f.ctx);
+  const headerEntry = [...f.envs.entries()].find(([k]) => k.startsWith("YOUTH_HEADER_"));
+  assert.ok(headerEntry);
+  assert.equal(headerEntry[1].value, "&uid=123456&cookie=ck_xyz789&cookie_id=cid555");
+  const suffix = headerEntry[0].slice("YOUTH_HEADER_".length);
+
+  // 2) Two distinct article read bodies append cleanly with & under same suffix
+  f.ctx.request = { url: "https://ios.baertt.com/v5/article/info/get.json?p=article_payload_one", headers: {} };
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get("YOUTH_READ_" + suffix).value, "p=article_payload_one");
+
+  f.ctx.now = () => 105000;
+  f.ctx.request = { url: "https://ios.baertt.com/v5/article/info/get.json?p=article_payload_two", headers: {} };
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get("YOUTH_READ_" + suffix).value, "p=article_payload_one&p=article_payload_two");
+
+  // 3) Stay duration body syncs under same suffix
+  f.ctx.request = { url: "https://ios.baertt.com/v5/user/stay.json", headers: {}, body: "p=stay_payload_abc123" };
+  await sync.run(f.ctx);
+  assert.equal(f.envs.get("YOUTH_TIME_" + suffix).value, "p=stay_payload_abc123");
 });

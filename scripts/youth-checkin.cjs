@@ -1,0 +1,512 @@
+/* Run on Arcadia with Node.js >= 18. No npm dependencies. Clean rewrite of Zhongqing Kandian (中青看点) daily tasks. */
+"use strict";
+
+const KD_HOST = "https://kd.youth.cn/";
+const KD_REFERER_PREFIX = "https://kd.youth.cn/h5/20190301taskcenter/ios/index.html?";
+const BAERTT_HOST = "https://ios.baertt.com/v5/";
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const UA_IOS_WEB = "Mozilla/5.0 (iPhone; CPU iPhone OS 14_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+const UA_KDAPP = "KDApp/2.0.2 (iPhone; iOS 14.5; Scale/3.00)";
+
+function defaultSleep(ms) {
+  return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+function sanitizeLabel(value) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim().slice(0, 48);
+}
+
+function parseYouthHeader(raw, envName = "YOUTH_HEADER") {
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 4096 || /[\r\n\x00]|&&/.test(raw)) {
+    throw new Error(`请配置单账号 ${envName}，不支持多账号拼接`);
+  }
+  const trimmed = raw.trim();
+  const uidMatch = /(?:^|[?&])uid=(\d{4,20})(?:&|$)/.exec(trimmed);
+  const cookieMatch = /(?:^|[?&])cookie=([_a-zA-Z0-9-]{6,256})(?:&|$)/.exec(trimmed);
+  const cookieIdMatch = /(?:^|[?&])cookie_id=([a-zA-Z0-9]{4,128})(?:&|$)/.exec(trimmed);
+  if (!uidMatch || !cookieMatch || !cookieIdMatch) {
+    throw new Error(`${envName} 缺少 uid、cookie 或 cookie_id，请在中青看点 App 打开任务中心重新采集`);
+  }
+  const uid = uidMatch[1];
+  const cookie = cookieMatch[1];
+  const cookieId = cookieIdMatch[1];
+  return {
+    uid,
+    uidQuery: `uid=${uid}`,
+    canonical: `&uid=${uid}&cookie=${cookie}&cookie_id=${cookieId}`
+  };
+}
+
+function parseReadBodies(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  const trimmed = raw.trim();
+  const parts = trimmed.includes("\n")
+    ? trimmed.split(/\r?\n/)
+    : (trimmed.includes("&&") ? trimmed.split("&&") : trimmed.split("&"));
+  const out = [];
+  const seen = new Set();
+  for (const part of parts) {
+    const item = part.trim();
+    if (!item || item.length < 8 || /[\r\n\x00]/.test(item)) continue;
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+function parseCliArgs(argv, env = process.env) {
+  let checkOnly = false;
+  let json = false;
+  let help = false;
+  let rotaryCount = 5;
+  let rotaryDelayMs = 8000;
+  let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
+    ? env.YOUTH_ENV_NAME.trim()
+    : "YOUTH_HEADER";
+  let readEnvName = "";
+  let timeEnvName = "";
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--check") checkOnly = true;
+    else if (arg === "--json") json = true;
+    else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg === "--env") {
+      if (i + 1 >= argv.length) throw new Error("参数 --env 缺少环境变量名");
+      envName = argv[++i].trim();
+    } else if (arg.startsWith("--env=")) {
+      envName = arg.slice("--env=".length).trim();
+    } else if (arg === "--read-env") {
+      if (i + 1 >= argv.length) throw new Error("参数 --read-env 缺少环境变量名");
+      readEnvName = argv[++i].trim();
+    } else if (arg.startsWith("--read-env=")) {
+      readEnvName = arg.slice("--read-env=".length).trim();
+    } else if (arg === "--time-env") {
+      if (i + 1 >= argv.length) throw new Error("参数 --time-env 缺少环境变量名");
+      timeEnvName = argv[++i].trim();
+    } else if (arg.startsWith("--time-env=")) {
+      timeEnvName = arg.slice("--time-env=".length).trim();
+    } else if (arg === "--rotary") {
+      if (i + 1 >= argv.length) throw new Error("参数 --rotary 缺少次数");
+      rotaryCount = Number(argv[++i]);
+    } else if (arg.startsWith("--rotary=")) {
+      rotaryCount = Number(arg.slice("--rotary=".length));
+    } else if (arg === "--rotary-delay-ms") {
+      if (i + 1 >= argv.length) throw new Error("参数 --rotary-delay-ms 缺少数值");
+      rotaryDelayMs = Number(argv[++i]);
+    } else if (arg.startsWith("--rotary-delay-ms=")) {
+      rotaryDelayMs = Number(arg.slice("--rotary-delay-ms=".length));
+    } else {
+      throw new Error("未知参数：" + arg);
+    }
+  }
+
+  if (!ENV_NAME_RE.test(envName)) throw new Error("环境变量名不合法，仅允许字母、数字和下划线");
+  if (readEnvName && !ENV_NAME_RE.test(readEnvName)) throw new Error("参数 --read-env 不合法");
+  if (timeEnvName && !ENV_NAME_RE.test(timeEnvName)) throw new Error("参数 --time-env 不合法");
+  if (!Number.isInteger(rotaryCount) || rotaryCount < 0 || rotaryCount > 20) {
+    throw new Error("参数 --rotary 应为 0 至 20 的整数");
+  }
+  if (!Number.isFinite(rotaryDelayMs) || rotaryDelayMs < 0 || rotaryDelayMs > 30000) {
+    throw new Error("参数 --rotary-delay-ms 应为 0 至 30000 的毫秒数");
+  }
+
+  return { checkOnly, json, help, envName, readEnvName, timeEnvName, rotaryCount, rotaryDelayMs };
+}
+
+function resolvePairedEnv(env, headerEnvName, baseName, explicitName) {
+  if (!env) return "";
+  if (explicitName && typeof env[explicitName] === "string" && env[explicitName].trim()) {
+    return env[explicitName].trim();
+  }
+  if (headerEnvName && headerEnvName.startsWith("YOUTH_HEADER_")) {
+    const suffix = headerEnvName.slice("YOUTH_HEADER_".length);
+    const paired = baseName + "_" + suffix;
+    if (typeof env[paired] === "string" && env[paired].trim()) return env[paired].trim();
+  }
+  if (typeof env[baseName] === "string" && env[baseName].trim()) return env[baseName].trim();
+  return "";
+}
+
+async function checkin({
+  header,
+  readBody = "",
+  timeBody = "",
+  checkOnly = false,
+  rotaryCount = 5,
+  rotaryDelayMs = 8000,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = defaultSleep,
+  nowImpl = Date.now,
+  timeoutMs = 15000,
+  envName = "YOUTH_HEADER"
+}) {
+  const auth = parseYouthHeader(header, envName);
+  const readList = parseReadBodies(readBody);
+  const firstReadBody = readList[0] || "";
+  const stayBody = typeof timeBody === "string" && timeBody.trim() && !/[\r\n\x00]/.test(timeBody.trim())
+    ? timeBody.trim()
+    : "";
+
+  async function requestJson(url, { method = "POST", headers, body } = {}, stepLabel = "请求") {
+    let response;
+    try {
+      const reqHeaders = { ...headers };
+      if (body !== undefined && !reqHeaders["Content-Type"]) {
+        reqHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+      }
+      response = await fetchImpl(url, {
+        method,
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: reqHeaders,
+        ...(body !== undefined ? { body } : {})
+      });
+    } catch (error) {
+      if (error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+        throw new Error(`中青看点「${stepLabel}」请求超时，请检查网络连接`);
+      }
+      throw new Error(`中青看点「${stepLabel}」请求失败：检查网络或 TLS`);
+    }
+    if (!response.ok) {
+      const status = Number(response.status) || 0;
+      if (status === 401 || status === 403) {
+        throw new Error(`中青看点「${stepLabel}」鉴权失败（HTTP ${status}），请重新打开任务中心采集`);
+      }
+      throw new Error(`中青看点「${stepLabel}」请求失败：HTTP ${status}`);
+    }
+    try {
+      return await response.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function kdHeaders() {
+    return {
+      Accept: "*/*",
+      Referer: KD_REFERER_PREFIX + auth.canonical,
+      "User-Agent": UA_IOS_WEB,
+      "X-Requested-With": "XMLHttpRequest"
+    };
+  }
+
+  function kdUrl(apiPath) {
+    const sep = apiPath.includes("?") ? (apiPath.endsWith("?") || apiPath.endsWith("&") ? "" : "&") : "?";
+    return KD_HOST + apiPath + sep + auth.uidQuery;
+  }
+
+  async function kdCall(apiPath, { method = "POST", body, strict = false, stepLabel = apiPath } = {}) {
+    try {
+      return await requestJson(kdUrl(apiPath), { method, headers: kdHeaders(), body }, stepLabel);
+    } catch (err) {
+      if (strict) throw err;
+      return null;
+    }
+  }
+
+  async function baerttPost(apiPath, body) {
+    if (!body) return null;
+    try {
+      return await requestJson(
+        BAERTT_HOST + apiPath,
+        {
+          method: "POST",
+          headers: {
+            "User-Agent": UA_KDAPP,
+            "Content-Type": "application/x-www-form-urlencoded"
+          },
+          body
+        },
+        apiPath
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // 1. Verify login and inspect daily sign status
+  const signInfo = await kdCall("WebApi/NewTaskIos/getSign", { method: "POST", strict: true, stepLabel: "账号校验" });
+  if (!signInfo || Number(signInfo.status) !== 1 || !signInfo.data || !signInfo.data.user) {
+    throw new Error("中青看点登录态无效或已过期，请在 App 进入任务中心重新采集 YOUTH_HEADER");
+  }
+
+  const user = signInfo.data.user;
+  const startScore = Number.isFinite(Number(user.score)) ? Number(user.score) : null;
+  const cash = user.money !== undefined ? String(user.money).trim() : "";
+  const signDay = Number.isInteger(Number(signInfo.data.sign_day)) ? Number(signInfo.data.sign_day) : null;
+  const alreadySigned = Boolean(signInfo.data.is_sign);
+
+  if (checkOnly) {
+    return {
+      state: "checked",
+      signed: alreadySigned,
+      signDay,
+      score: startScore,
+      cash,
+      gained: 0,
+      todayTotal: null,
+      details: []
+    };
+  }
+
+  let gained = 0;
+  const details = [];
+
+  // 2. Daily sign-in (+ 7-day streak bonus & optional return bonus)
+  let signedNow = false;
+  if (!alreadySigned) {
+    const signRes = await kdCall("WebApi/NewTaskIos/sign", { method: "POST", strict: true, stepLabel: "每日签到" });
+    if (!signRes || Number(signRes.status) === 2) {
+      throw new Error("中青看点签到失败：Cookie 已失效，请重新采集 YOUTH_HEADER");
+    }
+    if (Number(signRes.status) === 1) {
+      signedNow = true;
+      const pts = Number(signRes.score) || 0;
+      gained += pts;
+      details.push(`签到+${pts}`);
+      if (firstReadBody) {
+        const comRes = await baerttPost("mission/msgRed.json", firstReadBody);
+        if (comRes && comRes.success === true && comRes.items && Number(comRes.items.score) > 0) {
+          const cPts = Number(comRes.items.score);
+          gained += cPts;
+          details.push(`回访+${cPts}`);
+        }
+      }
+      if (signDay === 6) {
+        const sevRes = await kdCall("WebApi/PunchCard/luckdraw?", { method: "POST" });
+        if (sevRes && Number(sevRes.code) === 1 && sevRes.data && Number(sevRes.data.score) > 0) {
+          const sPts = Number(sevRes.data.score);
+          gained += sPts;
+          details.push(`七日连签+${sPts}`);
+        }
+      }
+    }
+  } else {
+    details.push(`今日已签(连签${signDay ?? "?"}天)`);
+  }
+
+  // 3. Extra bonus tasks (timed red packet & extract tasks)
+  const extraRes = await kdCall("WebApi/ShareNew/bereadExtraList", { method: "POST" });
+  if (extraRes && Number(extraRes.status) === 1 && extraRes.data && Array.isArray(extraRes.data.taskList)) {
+    for (const item of extraRes.data.taskList) {
+      if (!item || Number(item.status) !== 1) continue;
+      if (item.name === "计时红包") {
+        const tp = await kdCall("WebApi/TimePacket/getReward", { method: "POST", body: auth.canonical });
+        if (tp && Number(tp.code) === 1 && tp.data && Number(tp.data.score) > 0) {
+          const pts = Number(tp.data.score);
+          gained += pts;
+          details.push(`计时红包+${pts}`);
+        }
+      } else if (item.action) {
+        const ex = await kdCall("WebApi/ShareNew/execExtractTask", {
+          method: "POST",
+          body: `${auth.canonical}&action=${encodeURIComponent(String(item.action))}`
+        });
+        if (ex && Number(ex.status) === 1) {
+          const pts = Number(item.score) || 0;
+          if (pts > 0) {
+            gained += pts;
+            details.push(`${sanitizeLabel(item.name) || "额外任务"}+${pts}`);
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Task center (claim completed task rewards, friend sign-in red packets, optional stay duration)
+  const taskRes = await kdCall("WebApi/NewTaskIos/getTaskList?", { method: "POST" });
+  if (taskRes && Number(taskRes.status) === 1) {
+    const friendsRes = await kdCall("WebApi/ShareSignNew/getFriendActiveList", { method: "GET" });
+    if (friendsRes && Number(friendsRes.error_code) === 0 && friendsRes.data && Array.isArray(friendsRes.data.active_list)) {
+      let friendPts = 0;
+      for (const friend of friendsRes.data.active_list) {
+        if (friend && Number(friend.button) === 1 && friend.uid) {
+          await sleepImpl(Math.min(1500, rotaryDelayMs || 0));
+          const fRes = await kdCall(`WebApi/ShareSignNew/sendScoreV2?friend_uid=${encodeURIComponent(String(friend.uid))}`, { method: "GET" });
+          if (fRes && Number(fRes.error_code) === 0 && Array.isArray(fRes.data) && fRes.data[0] && Number(fRes.data[0].score) > 0) {
+            friendPts += Number(fRes.data[0].score);
+          }
+        }
+      }
+      if (friendPts > 0) {
+        gained += friendPts;
+        details.push(`好友红包+${friendPts}`);
+      }
+    }
+
+    const dailyList = taskRes.list && Array.isArray(taskRes.list.daily) ? taskRes.list.daily : [];
+    for (const daily of dailyList) {
+      if (!daily) continue;
+      if (String(daily.status) === "1" && daily.action && daily.reward_action) {
+        await sleepImpl(Math.min(500, rotaryDelayMs || 0));
+        const actRes = await kdCall(`WebApi/NewTaskIos/sendTwentyScore?action=${encodeURIComponent(String(daily.reward_action))}`, { method: "GET" });
+        if (actRes && Number(actRes.status) === 1 && Number(actRes.score) > 0) {
+          const pts = Number(actRes.score);
+          gained += pts;
+          details.push(`${sanitizeLabel(daily.title) || "日常任务"}+${pts}`);
+        }
+      } else if (String(daily.status) === "0" && String(daily.id) === "7" && stayBody) {
+        await baerttPost("user/stay.json", stayBody);
+      }
+    }
+  }
+
+  // 5. Hourly red-packet chest + share article reward
+  const boxRes = await kdCall("WebApi/invite/openHourRed", { method: "POST" });
+  if (boxRes && Number(boxRes.code) === 1 && boxRes.data && Number(boxRes.data.score) > 0) {
+    const pts = Number(boxRes.data.score);
+    gained += pts;
+    details.push(`时段宝箱+${pts}`);
+    await kdCall("WebApi/invite/shareEnd", { method: "POST" });
+    const artList = await kdCall("WebApi/ArticleTop/listsNewTag", { method: "POST" });
+    if (artList && Number(artList.status) === 1 && artList.data && Array.isArray(artList.data.items)) {
+      const targetArt = artList.data.items.find(a => a && String(a.status) === "1" && a.id);
+      if (targetArt) {
+        const sRes = await kdCall("WebApi/ShareNew/getShareArticleReward", {
+          method: "POST",
+          body: `${auth.canonical}&article_id=${encodeURIComponent(String(targetArt.id))}`
+        });
+        if (sRes && Number(sRes.status) === 1 && sRes.data && Number(sRes.data.score) > 0) {
+          gained += Number(sRes.data.score);
+          details.push(`分享+${Number(sRes.data.score)}`);
+        }
+      }
+    }
+  }
+
+  // 6. Task-center ad video & optional read-body tasks (game video + 1 quick read)
+  const adRes = await kdCall("taskCenter/getAdVideoReward", { method: "POST", body: "type=taskCenter" });
+  if (adRes && Number(adRes.status) === 1 && Number(adRes.score) > 0) {
+    const pts = Number(adRes.score);
+    gained += pts;
+    details.push(`视频任务+${pts}`);
+  }
+  if (firstReadBody) {
+    const gRes = await baerttPost("Game/GameVideoReward.json", firstReadBody);
+    if (gRes && gRes.success === true && gRes.items && Number(gRes.items.score) > 0) {
+      const pts = Number(gRes.items.score);
+      gained += pts;
+      details.push(`激励视频+${pts}`);
+    }
+    const rRes = await baerttPost("article/complete.json", firstReadBody);
+    if (rRes && rRes.items && Number(rRes.items.read_score) > 0) {
+      const pts = Number(rRes.items.read_score);
+      gained += pts;
+      details.push(`阅读+${pts}`);
+    }
+  }
+
+  // 7. Rotary wheel spins (with double-reward & chest reward)
+  let rotaryGained = 0;
+  let rotarySpins = 0;
+  for (let k = 0; k < rotaryCount; k++) {
+    if (k > 0 && rotaryDelayMs > 0) await sleepImpl(rotaryDelayMs);
+    const rRes = await kdCall(`WebApi/RotaryTable/turnRotary?_=${nowImpl()}&`, { method: "POST", body: auth.canonical });
+    if (!rRes || Number(rRes.status) !== 1 || !rRes.data) break;
+    rotarySpins++;
+    const pts = Number(rRes.data.score) || 0;
+    rotaryGained += pts;
+    const remainTurn = Number(rRes.data.remainTurn);
+    const doubleNum = Number(rRes.data.doubleNum) || 0;
+    if (pts > 0 && doubleNum > 0) {
+      if (rotaryDelayMs > 0) await sleepImpl(rotaryDelayMs);
+      const dRes = await kdCall(`WebApi/RotaryTable/toTurnDouble?_=${nowImpl()}&`, { method: "POST", body: auth.canonical });
+      if (dRes && dRes.data && Number(dRes.data.is_double) === 1 && Number(dRes.data.score) > 0) {
+        rotaryGained += Number(dRes.data.score);
+      }
+    }
+    if (Array.isArray(rRes.data.chestOpen) && Number.isFinite(remainTurn)) {
+      const doneTurns = 100 - remainTurn;
+      for (let c = 0; c < Math.min(4, rRes.data.chestOpen.length); c++) {
+        const chest = rRes.data.chestOpen[c];
+        if (chest && doneTurns >= Number(chest.times) && Number(chest.received) === 0) {
+          const cRes = await kdCall(`WebApi/RotaryTable/chestReward?_=${nowImpl()}&`, {
+            method: "POST",
+            body: `${auth.canonical}&num=${c + 1}`
+          });
+          if (cRes && Number(cRes.status) === 1 && cRes.data && Number(cRes.data.score) > 0) {
+            rotaryGained += Number(cRes.data.score);
+          }
+        }
+      }
+    }
+  }
+  if (rotaryGained > 0) {
+    gained += rotaryGained;
+    details.push(`转盘(${rotarySpins}次)+${rotaryGained}`);
+  }
+
+  // 8. Fetch today's balance summary
+  let todayTotal = null;
+  const balRes = await kdCall(`wap/user/balance?${auth.canonical}`, { method: "GET" });
+  if (balRes && Number(balRes.status) === 0 && Array.isArray(balRes.history) && balRes.history[0] && balRes.history[0].score !== undefined) {
+    todayTotal = Number(balRes.history[0].score);
+  }
+
+  return {
+    state: (signedNow || gained > 0) ? "signed" : "already-signed",
+    signed: true,
+    signDay: signedNow && signDay !== null ? signDay + 1 : signDay,
+    score: startScore !== null ? startScore + gained : null,
+    cash,
+    gained,
+    todayTotal: Number.isFinite(todayTotal) ? todayTotal : null,
+    details
+  };
+}
+
+function formatSummaryLine(result) {
+  const parts = [];
+  if (result.state === "checked") {
+    parts.push("中青看点凭据有效；今日" + (result.signed ? "已签到" : "未签到") + "（仅检查）");
+  } else if (result.gained > 0) {
+    parts.push(`中青看点任务完成，本次 +${result.gained} 青豆`);
+  } else {
+    parts.push("中青看点今日已完成");
+  }
+  if (result.details && result.details.length) parts.push(result.details.join(" / "));
+  if (result.todayTotal !== null) parts.push(`今日合计 ${result.todayTotal} 青豆`);
+  if (result.score !== null) parts.push(`总青豆 ${result.score}` + (result.cash ? `（约 ${result.cash} 元）` : ""));
+  return parts.join("；");
+}
+
+const USAGE = "用法：node scripts/youth-checkin.cjs [--check] [--rotary 次数] [--rotary-delay-ms 毫秒] [--env 变量名] [--read-env 变量名] [--time-env 变量名] [--json]";
+
+module.exports = { checkin, parseYouthHeader, parseReadBodies, resolvePairedEnv, parseCliArgs, formatSummaryLine };
+
+if (require.main === module) {
+  let options;
+  try {
+    options = parseCliArgs(process.argv.slice(2), process.env);
+  } catch (error) {
+    console.error(error.message + "\n" + USAGE);
+    process.exitCode = 1;
+  }
+  if (options) {
+    if (options.help) {
+      console.log(USAGE);
+    } else {
+      const readBody = resolvePairedEnv(process.env, options.envName, "YOUTH_READ", options.readEnvName);
+      const timeBody = resolvePairedEnv(process.env, options.envName, "YOUTH_TIME", options.timeEnvName);
+      checkin({
+        header: process.env[options.envName],
+        readBody,
+        timeBody,
+        checkOnly: options.checkOnly,
+        rotaryCount: options.rotaryCount,
+        rotaryDelayMs: options.rotaryDelayMs,
+        envName: options.envName
+      }).then(result => {
+        if (options.json) console.log(JSON.stringify({ envName: options.envName, ...result }));
+        else console.log(formatSummaryLine(result));
+      }).catch(error => {
+        if (options.json) console.error(JSON.stringify({ error: error.message, envName: options.envName }));
+        else console.error(error.message);
+        process.exitCode = 1;
+      });
+    }
+  }
+}

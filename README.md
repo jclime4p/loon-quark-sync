@@ -1,8 +1,8 @@
 # Loon 一体化凭据同步 & Arcadia 自动签到套件
 
-版本：0.7.0。**一台手机只需在 Loon 填一次 Arcadia 地址与令牌**，即可按需开启 **12 个平台**（夸克 / 赛默飞 / 京东 / 阿里云盘 / 天翼云盘 / 网易云音乐 / 顺丰速运 / OPPO 商城 / 森空岛 / B 站 / 贴吧 / V2EX）自动抓凭据，并一键在 Arcadia 维护单条「自动拉库 + 每日多平台自动签到」定时任务；签到异常自动推送到手机（支持 Bark / Arcadia 消息中心 / Telegram / Webhook），全程无需再登录电脑后台折腾。
+版本：0.8.0。**一台手机只需在 Loon 填一次 Arcadia 地址与令牌**，即可按需开启 **13 个平台**（夸克 / 赛默飞 / 京东 / 阿里云盘 / 天翼云盘 / 网易云音乐 / 顺丰速运 / OPPO 商城 / 中青看点 / 森空岛 / B 站 / 贴吧 / V2EX）自动抓凭据，并一键在 Arcadia 维护单条「自动拉库 + 每日多平台自动签到」定时任务；签到异常自动推送到手机（支持 Bark / Arcadia 消息中心 / Telegram / Webhook），全程无需再登录电脑后台折腾。
 
-**已完成代码和 82 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
+**已完成代码和 86 项模拟测试。** 私有签到接口可能变化；“上传成功”仅表示面板变量已核对，不表示当天签到已经完成。
 
 ## 快速上手（推荐：一体化零电脑后台方案）
 
@@ -18,13 +18,13 @@
    - 自动验证 Arcadia 连通性并同步 `BARK_URL`
    - 自动在 Arcadia 维护 **1 条定时任务**（无需手动 `git clone`/`git pull`，也无需手动加 cron）：
      - `多平台每日自动签到（loon-quark-sync）`（默认每天 08:15，可在 Loon 参数里改 Cron；每次执行前自动 `git clone` 或 `git pull --ff-only`，拉取失败仍继续执行本地脚本，随后运行 `checkin-all.cjs`）
-5. 按需打开想要采集的平台开关（12 个平台均支持独立开关，不用可保持关闭），按下方「[各平台 Cookie / Token 获取指南](#3-各平台-cookie--token-获取指南全-12-平台)」打开对应网页或小程序一次即可。**无需手动填写任何环境变量名**——每台手机会自动生成并持久化一个唯一槽位后缀（如 `THERMO_TOKEN_A3F91C`、`QUARK_COOKIE_A3F91C`），多台手机天然隔离不冲突；服务端 `checkin-all.cjs` 会自动扫描所有平台的前缀多账号槽位并去重执行（如需在面板方便认设备，也可填写可选的「设备标识」）。
+5. 按需打开想要采集的平台开关（13 个平台均支持独立开关，不用可保持关闭），按下方「[各平台 Cookie / Token 获取指南](#3-各平台-cookie--token-获取指南全-13-平台)」打开对应网页或小程序一次即可。**无需手动填写任何环境变量名**——每台手机会自动生成并持久化一个唯一槽位后缀（如 `THERMO_TOKEN_A3F91C`、`QUARK_COOKIE_A3F91C`），多台手机天然隔离不冲突；服务端 `checkin-all.cjs` 会自动扫描所有平台的前缀多账号槽位并去重执行（如需在面板方便认设备，也可填写可选的「设备标识」）。
 
 ## 包含文件
 
 | 文件 | 放在哪里 | 用途 |
 | --- | --- | --- |
-| `arcadia-sync.plugin` | Loon（**推荐主插件**） | 一体化配置：只填一次地址和令牌，管理 12 大平台采集与自动建定时任务 |
+| `arcadia-sync.plugin` | Loon（**推荐主插件**） | 一体化配置：只填一次地址和令牌，管理 13 大平台采集与自动建定时任务 |
 | `arcadia-sync.js` | Loon 本地脚本或静态托管 | 一体化凭据验证同步、Bark 同步与 Arcadia 定时任务自动托管 |
 | `quark-sync.plugin` / `quark-sync.js` | Loon（单平台兼容版） | 夸克独立采集同步插件 |
 | `thermo-sync.plugin` / `thermo-sync.js` | Loon（单平台兼容版） | 赛默飞独立采集同步插件 |
@@ -35,6 +35,8 @@
 | `scripts/netease-checkin.cjs` | Arcadia | 网易云音乐移动+网页端签到，纯内置 `node:crypto` weapi（零依赖） |
 | `scripts/sf-checkin.cjs` | Arcadia | 顺丰速运每日签到，内置 MD5 签名（零依赖，可单文件独立运行） |
 | `scripts/oppo-checkin.cjs` | Arcadia | OPPO 商城（欢太 / 一加）每日积分签到，支持活动 ID 自动发现（零依赖） |
+| `scripts/youth-checkin.cjs` | Arcadia | 中青看点主签到、时段宝箱、计时红包、任务中心、转盘（零依赖，去混淆重构） |
+| `scripts/youth-read.cjs` | Arcadia | 中青看点安全分批文章/视频阅读器，带游标持久化与失效包自动过滤（零依赖） |
 | `scripts/bilibili-checkin.cjs` | Arcadia | B 站直播 + 漫画签到（零依赖，可单文件独立运行） |
 | `scripts/tieba-checkin.cjs` | Arcadia | 百度贴吧关注贴吧错峰签到（零依赖，可单文件独立运行） |
 | `scripts/skland-checkin.cjs` | Arcadia | 森空岛（明日方舟）HMAC 签名签到（零依赖，可单文件独立运行） |
@@ -96,7 +98,7 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 
 把生成的 `dist/quark-sync.plugin`、`dist/quark-sync.js` 放到该目录，再在 Loon 导入插件的 HTTPS 链接。生成工具会校验脚本引用替换结果且只写本地文件，不发布、不创建 GitHub 仓库。此方法也适用于迁移到自己的其他静态托管地址。
 
-## 3. 各平台 Cookie / Token 获取指南（全 12 平台）
+## 3. 各平台 Cookie / Token 获取指南（全 13 平台）
 
 所有平台都提供 **Loon 自动抓取（推荐，免复制）** 和 **电脑浏览器手动获取** 两种方式。
 
@@ -233,6 +235,20 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
 - **手动获取**：
   - 抓包「OPPO 商城」小程序进入签到页的 `getSignInDetail?activityId=...` 请求，将请求头里的 `NEWOPPOSID`、`openid` 与 URL 中的 `activityId` 按格式填入 Arcadia `OPPO_COOKIE`：`NEWOPPOSID=xxx; openid=xxx; activityId=xxx; s_channel=program_wx`。
 
+### 3.13 中青看点（`YOUTH_HEADER` + 可选 `YOUTH_READ` / `YOUTH_TIME`）
+- **核心字段**：
+  - `YOUTH_HEADER`（必需）：`&uid=...&cookie=...&cookie_id=...`
+  - `YOUTH_READ`（可选，多篇自动 `&` 拼接）：阅读文章/视频的 `p=...` 参数（抓越多篇阅读收益越高）
+  - `YOUTH_TIME`（可选）：阅读时长 `user/stay.json` 的请求体
+- **Loon 自动抓取（一键开关全自动）**：
+  1. 打开 `开启中青看点采集`。
+  2. 打开手机 **中青看点 App** → 点进 **「任务中心」**（自动校验并同步 `YOUTH_HEADER_*`）。
+  3. 随意点开 **3–10 篇文章或视频**（每篇停留几秒，插件会自动把新文章包**去重追加**到同后缀的 `YOUTH_READ_*`，并在触发时长上报时同步 `YOUTH_TIME_*`）。
+- **Arcadia 进阶多时段配置（想和 elecV2P 一样每天 1000+ 青豆）**：
+  - 每日主签到已自动包含在 `checkin-all.cjs` 中；如果你还想每 5 小时领一次时段宝箱/转盘，以及定时刷阅读包，可在 Arcadia 额外加两条定时任务：
+    - 每 5 小时主任务（Cron `1 */5 * * *`）：`arcadia run "/arcadia/scripts/loon-quark-sync/scripts/youth-checkin.cjs" --node`
+    - 分批文章阅读（Cron `*/15 * * * *`，每次读 3 篇防并发堆积）：`arcadia run "/arcadia/scripts/loon-quark-sync/scripts/youth-read.cjs --batch 3" --node`
+
 > 隐私说明：Loon 插件仅读取上述特定认证接口的最小必要凭据，不读取其他站点、请求体或网盘文件内容，也不在日志或本地持久化中保存明文 Cookie/Token。Cookie/Token 本身拥有账号登录权限，请勿泄露给他人，分享 Arcadia 面板日志前也请先脱敏。
 
 ## 4. 配置服务器签到
@@ -296,6 +312,7 @@ node scripts/thermo-checkin.cjs --env THERMO_TOKEN_2 --check
 | 网易云音乐 | `scripts/netease-checkin.cjs` | `NETEASE_COOKIE` | Loon 响应自动采集或网页 Cookie（含 `MUSIC_U`） | `--check` `--env` `--json` |
 | 顺丰速运 | `scripts/sf-checkin.cjs` | `SF_COOKIE` | Loon 优先自动采集长效重定向链接（兼容短效 `sessionId` Cookie） | `--check` `--env` `--json` |
 | OPPO 商城 | `scripts/oppo-checkin.cjs` | `OPPO_COOKIE` | Loon 自动采集微信小程序 `NEWOPPOSID` + `openid` + `activityId`（兼容 `TOKENSID`） | `--check` `--env` `--json` |
+| 中青看点 | `scripts/youth-checkin.cjs` / `scripts/youth-read.cjs` | `YOUTH_HEADER`（配对 `YOUTH_READ`、`YOUTH_TIME`） | Loon 自动采集任务中心 Header、多篇阅读包（自动去重追加）与阅读时长 | `--check` `--rotary` `--batch` `--env` `--json` |
 | 哔哩哔哩 | `scripts/bilibili-checkin.cjs` | `BILIBILI_COOKIE` | Loon 自动采集或网页 Cookie（含 `SESSDATA`、`bili_jct`），覆盖直播与漫画 | `--check` `--no-live` `--no-manga` `--env` `--json` |
 | 百度贴吧 | `scripts/tieba-checkin.cjs` | `TIEBA_COOKIE` | Loon 自动采集或网页完整 Cookie / 裸 `BDUSS` | `--check` `--max 50` `--delay-ms 800` `--env` `--json` |
 | 森空岛（明日方舟） | `scripts/skland-checkin.cjs` | `SKLAND_TOKEN` | Loon 响应自动采集，或访问 `https://web-api.skland.com/account/info/hg` 取得的 token | `--check` `--env` `--json` |

@@ -7,6 +7,7 @@ const cloud189 = require("./scripts/cloud189-checkin.cjs");
 const netease = require("./scripts/netease-checkin.cjs");
 const sf = require("./scripts/sf-checkin.cjs");
 const oppo = require("./scripts/oppo-checkin.cjs");
+const youth = require("./scripts/youth-checkin.cjs");
 const bilibili = require("./scripts/bilibili-checkin.cjs");
 const tieba = require("./scripts/tieba-checkin.cjs");
 const skland = require("./scripts/skland-checkin.cjs");
@@ -82,6 +83,22 @@ const PROVIDERS = [
     overrideEnv: "OPPO_ENV_NAME",
     run: ({ secret, checkOnly, fetchImpl, envName }) => oppo.checkin({ credential: secret, checkOnly, fetchImpl, envName }),
     format: oppo.formatSummaryLine
+  },
+  {
+    id: "youth",
+    name: "中青看点",
+    defaultEnv: "YOUTH_HEADER",
+    overrideEnv: "YOUTH_ENV_NAME",
+    run: ({ secret, env, checkOnly, fetchImpl, sleepImpl, envName }) => youth.checkin({
+      header: secret,
+      readBody: youth.resolvePairedEnv(env, envName, "YOUTH_READ", ""),
+      timeBody: youth.resolvePairedEnv(env, envName, "YOUTH_TIME", ""),
+      checkOnly,
+      fetchImpl,
+      sleepImpl,
+      envName
+    }),
+    format: youth.formatSummaryLine
   },
   {
     id: "bilibili",
