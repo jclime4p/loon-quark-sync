@@ -13,7 +13,7 @@
   var REPO_URLS_INIT = 'D="' + REPO_DIR + '"; T=""; command -v timeout >/dev/null 2>&1 && T="timeout 15"; URLS="' + REPO_URL + ' https://gh-proxy.com/' + REPO_URL + ' https://ghproxy.net/' + REPO_URL + ' https://bgithub.xyz/' + REPO_PATH + '"; [ -n "$GH_PROXY" ] && URLS="${GH_PROXY%/}/' + REPO_URL + ' $URLS";';
   var CHECKIN_SHELL = REPO_URLS_INIT + ' if [ -d "$D/.git" ]; then for U in $URLS; do $T git -C "$D" pull --ff-only "$U" main && break; done || true; else for U in $URLS; do rm -rf "$D"; $T git clone --depth 1 "$U" "$D" && break; done; fi && arcadia run "' + REPO_DIR + '/checkin-all.cjs" --node';
   var YOUTH_TASK_NAME = "中青看点多账号定时任务（宝箱/转盘/领奖）";
-  var YOUTH_TASK_CRON = "5 */2 * * *";
+  var YOUTH_TASK_CRON = "5 0,2,4,6,7,9,11,13,15,17,19,21,23 * * *";
   var YOUTH_TASK_SHELL = REPO_URLS_INIT + ' if [ ! -f "$D/scripts/youth-checkin.cjs" ]; then for U in $URLS; do rm -rf "$D"; $T git clone --depth 1 "$U" "$D" && break; done; fi && arcadia run "' + REPO_DIR + '/scripts/youth-checkin.cjs" --node';
   var YOUTH_READ_TASK_NAME = "中青看点多账号定时阅读（刷满60分钟+20篇）";
   var YOUTH_READ_TASK_CRON = "*/15 7-23 * * *";
@@ -824,7 +824,7 @@
       var existingTasks = extractCronList(pageBody.result);
       var specs = [{ name: CHECKIN_TASK_NAME, cron: cfg.checkinCron, shell: CHECKIN_SHELL, syncCron: Boolean(forceUpdateCron) }];
       if (cfg.enabledMap.youth) {
-        specs.push({ name: YOUTH_TASK_NAME, cron: YOUTH_TASK_CRON, shell: YOUTH_TASK_SHELL, syncCron: false });
+        specs.push({ name: YOUTH_TASK_NAME, cron: YOUTH_TASK_CRON, shell: YOUTH_TASK_SHELL, syncCron: Boolean(forceUpdateCron) });
         specs.push({ name: YOUTH_READ_TASK_NAME, cron: YOUTH_READ_TASK_CRON, shell: YOUTH_READ_TASK_SHELL, syncCron: false });
       }
       var created = 0, updated = 0, ready = 0, cleaned = 0;

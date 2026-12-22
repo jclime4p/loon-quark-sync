@@ -62,6 +62,7 @@ function parseCliArgs(argv, env = process.env) {
   let help = false;
   let explicitEnv = false;
   let scanPrefix = true;
+  let punchCard = !(env && String(env.YOUTH_PUNCH_CARD || "").trim().toLowerCase() === "false");
   let rotaryCount = 10;
   let rotaryDelayMs = 8000;
   let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
@@ -76,6 +77,8 @@ function parseCliArgs(argv, env = process.env) {
     else if (arg === "--json") json = true;
     else if (arg === "--help" || arg === "-h") help = true;
     else if (arg === "--no-scan") scanPrefix = false;
+    else if (arg === "--no-punch-card") punchCard = false;
+    else if (arg === "--punch-card") punchCard = true;
     else if (arg === "--env") {
       if (i + 1 >= argv.length) throw new Error("参数 --env 缺少环境变量名");
       envName = argv[++i].trim();
@@ -119,7 +122,7 @@ function parseCliArgs(argv, env = process.env) {
   }
   if (explicitEnv) scanPrefix = false;
 
-  return { checkOnly, json, help, scanPrefix, envName, readEnvName, timeEnvName, rotaryCount, rotaryDelayMs };
+  return { checkOnly, json, help, scanPrefix, punchCard, envName, readEnvName, timeEnvName, rotaryCount, rotaryDelayMs };
 }
 
 function collectHeaderEnvNames(env = process.env, { envName = "YOUTH_HEADER", scanPrefix = true } = {}) {
@@ -157,11 +160,16 @@ function resolvePairedEnv(env, headerEnvName, baseName, explicitName) {
   return "";
 }
 
+function beijingHour(nowMs) {
+  return new Date(nowMs + 8 * 3600000).getUTCHours();
+}
+
 async function checkin({
   header,
   readBody = "",
   timeBody = "",
   checkOnly = false,
+  punchCard = true,
   rotaryCount = 5,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -403,6 +411,39 @@ async function checkin({
     }
   }
 
+  // 4b. Early-morning PunchCard challenge (sign up at 22:00-23:59 BJ, check in whenever window status === 3)
+  if (punchCard) {
+    const pcMain = await kdCall(`WebApi/PunchCard/getMainData?&${auth.canonical}`, { method: "GET" });
+    if (pcMain && Number(pcMain.code) === 1 && pcMain.data && pcMain.data.user) {
+      const pcStatus = Number(pcMain.data.user.status);
+      const bjHour = beijingHour(nowImpl());
+      if (pcStatus === 3) {
+        const doRes = await kdCall("WebApi/PunchCard/doCard?", { method: "POST" });
+        if (doRes && Number(doRes.code) === 1) {
+          details.push("早起打卡成功");
+          await sleepImpl(Math.min(1000, rotaryDelayMs || 0));
+          const shStart = await kdCall("WebApi/PunchCard/shareStart?", { method: "POST" });
+          if (shStart && Number(shStart.code) === 1) {
+            await sleepImpl(Math.min(2000, rotaryDelayMs || 0));
+            const shEnd = await kdCall("WebApi/PunchCard/shareEnd?", { method: "POST" });
+            if (shEnd && Number(shEnd.code) === 1 && shEnd.data && Number(shEnd.data.score) > 0) {
+              const sPts = Number(shEnd.data.score);
+              gained += sPts;
+              details.push(`打卡分享+${sPts}`);
+            }
+          }
+        }
+      } else if (pcStatus === 0 && bjHour >= 22 && (startScore === null || startScore >= 1000)) {
+        const upRes = await kdCall("WebApi/PunchCard/signUp", { method: "POST" });
+        if (upRes && Number(upRes.code) === 1) {
+          details.push("早起打卡已报名(明早自动打卡)");
+        }
+      } else if (pcStatus === 2) {
+        details.push("早起打卡待明早打卡");
+      }
+    }
+  }
+
   // 5. Hourly red-packet chest + share article reward
   const boxRes = await kdCall("WebApi/invite/openHourRed", { method: "POST" });
   if (boxRes && Number(boxRes.code) === 1 && boxRes.data && Number(boxRes.data.score) > 0) {
@@ -529,6 +570,7 @@ async function checkinAll({
   readEnvName = "",
   timeEnvName = "",
   checkOnly = false,
+  punchCard = true,
   rotaryCount = 10,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -550,6 +592,7 @@ async function checkinAll({
         readBody: resolvePairedEnv(env, slot, "YOUTH_READ", names.length === 1 ? readEnvName : ""),
         timeBody: resolvePairedEnv(env, slot, "YOUTH_TIME", names.length === 1 ? timeEnvName : ""),
         checkOnly,
+        punchCard,
         rotaryCount,
         rotaryDelayMs,
         fetchImpl,
@@ -592,6 +635,7 @@ if (require.main === module) {
         readEnvName: options.readEnvName,
         timeEnvName: options.timeEnvName,
         checkOnly: options.checkOnly,
+        punchCard: options.punchCard,
         rotaryCount: options.rotaryCount,
         rotaryDelayMs: options.rotaryDelayMs
       }).then(report => {

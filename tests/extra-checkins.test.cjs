@@ -410,6 +410,41 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
   });
   assert.equal(multi.totalAccounts, 2);
   assert.equal(multi.okCount, 2);
+
+  // PunchCard: evening sign-up (23:05 BJ) & morning check-in + share (status=3)
+  let signedUp = false, didCard = false;
+  const pcFetch = async (url) => {
+    const ok = json => ({ ok: true, status: 200, json: async () => json });
+    if (url.includes("NewTaskIos/getSign")) return ok({ status: 1, data: { is_sign: true, sign_day: 3, user: { score: 2000, money: "2.00" } } });
+    if (url.includes("PunchCard/getMainData")) return ok({ code: 1, data: { user: { status: signedUp ? 3 : 0 } } });
+    if (url.includes("PunchCard/signUp")) { signedUp = true; return ok({ code: 1, msg: "ok" }); }
+    if (url.includes("PunchCard/doCard")) { didCard = true; return ok({ code: 1, data: { card_time: "06:05" } }); }
+    if (url.includes("PunchCard/shareStart")) return ok({ code: 1 });
+    if (url.includes("PunchCard/shareEnd")) return ok({ code: 1, data: { score: 88 } });
+    return ok({ status: 0 });
+  };
+  const nightMs = Date.UTC(2026, 11, 22, 15, 5, 0); // 23:05 Beijing
+  const rNight = await youth.checkin({
+    header: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
+    rotaryCount: 0,
+    rotaryDelayMs: 0,
+    nowImpl: () => nightMs,
+    fetchImpl: pcFetch,
+    sleepImpl: async () => {}
+  });
+  assert.equal(signedUp, true);
+  assert.ok(rNight.details.some(d => d.includes("早起打卡已报名")));
+
+  const rMorning = await youth.checkin({
+    header: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
+    rotaryCount: 0,
+    rotaryDelayMs: 0,
+    fetchImpl: pcFetch,
+    sleepImpl: async () => {}
+  });
+  assert.equal(didCard, true);
+  assert.equal(rMorning.gained, 88);
+  assert.ok(rMorning.details.includes("早起打卡成功"));
 });
 
 test("youth-read: batches articles with cursor, skips 200007 dead bodies and reports stay duration", async () => {

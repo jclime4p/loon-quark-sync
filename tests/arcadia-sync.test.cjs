@@ -524,6 +524,6 @@ test("captures Youth header, appends deduplicated Youth read bodies, and syncs Y
   assert.ok(cronNames.includes(sync.CHECKIN_TASK_NAME));
   assert.ok(cronNames.includes(sync.YOUTH_TASK_NAME));
   assert.ok(cronNames.includes(sync.YOUTH_READ_TASK_NAME));
-  assert.equal(f.crons().find(c => c.name === sync.YOUTH_TASK_NAME).cron, "5 */2 * * *");
+  assert.equal(f.crons().find(c => c.name === sync.YOUTH_TASK_NAME).cron, "5 0,2,4,6,7,9,11,13,15,17,19,21,23 * * *");
   assert.equal(f.crons().find(c => c.name === sync.YOUTH_READ_TASK_NAME).cron, "*/15 7-23 * * *");
 });
