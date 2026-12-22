@@ -242,8 +242,8 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
   - `YOUTH_TIME`（可选）：阅读时长 `user/stay.json` 的请求体
 - **Loon 自动抓取（一键开关全自动）**：
   1. 打开 `开启中青看点采集`。
-  2. 打开手机 **中青看点 App** → 点底栏 **「我的」**（页面里就是「天天赚青豆」，或点里面的 **「去抽奖 / 好友红包 / 每日签到」**，命中 `kd.youth.cn` 任意业务接口/页面即自动验证并同步 `YOUTH_HEADER_*`）。
-  3. 随意点开 **3–10 篇文章或小视频**（每篇停留几秒等到账转圈，插件会自动把文章/视频包**去重追加**到同后缀的 `YOUTH_READ_*`，并在触发时长上报时同步 `YOUTH_TIME_*`）。
+  2. 打开手机 **中青看点 App** → 点底栏 **「我的」** → 点一下顶部的 **「总青豆 / 收益明细 / 提现」** 或 **「阅读时长」**（命中 `kd.youth.cn/html/income/index.html`、`wap/user/balance`、`user/read_timer` 即刻自动校验并同步 `YOUTH_HEADER_*`）。
+  3. 再随意点开 **3–10 篇文章或小视频**（每篇停留到倒计时转圈进豆，命中 `kandian.wkandian.com/v5/article/complete.json` 或 `info.json` 时会自动去重追加到同后缀的 `YOUTH_READ_*`）。
 - **从 `elecV2P` 直接迁移（免重新抓包）**：
   - 打开 `elecV2P` 后台「STORE」页（或群晖映射目录 `elecV2P/script/Store/`），把原 `youthheader_zq` 填入 Arcadia `YOUTH_HEADER`、`youth_autoread`（或 `zqgetbody_body`）填入 `YOUTH_READ`、`autotime_zq`（或 `readtime_zq`）填入 `YOUTH_TIME` 即可无缝接管。
 - **Arcadia 全自动满收益定时任务（免手动建任务）**：

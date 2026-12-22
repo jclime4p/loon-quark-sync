@@ -108,7 +108,7 @@
       enabledArg: "youth_enabled",
       envArg: "youth_env",
       defaultEnv: "YOUTH_HEADER",
-      match: /^https?:\/\/kd\.youth\.cn\/(?:WebApi|TaskCenter|taskCenter|h5|wap)\/(?!.*\.(?:js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf)(?:\?|$))/i,
+      match: /^https?:\/\/kd\.youth\.cn\/(?:WebApi|TaskCenter|taskCenter|h5|wap|html|user)\/(?!.*\.(?:js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf)(?:\?|$))/i,
       validateUrl: "https://kd.youth.cn/WebApi/NewTaskIos/getSign"
     },
     youth_read: {
@@ -119,7 +119,7 @@
       envArg: "youth_read_env",
       defaultEnv: "YOUTH_READ",
       appendDelim: "&",
-      match: /^https?:\/\/ios\.baertt\.com\/v5\/article\/(?:info\/get(?:\.json)?\?|complete(?:\.json)?(?:\?|$))/i
+      match: /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/article\/(?:info(?:\/get)?(?:\.json)?\?|complete(?:\.json)?(?:\?|$))/i
     },
     youth_time: {
       id: "youth_time",
@@ -128,7 +128,7 @@
       enabledArg: "youth_enabled",
       envArg: "youth_time_env",
       defaultEnv: "YOUTH_TIME",
-      match: /^https?:\/\/ios\.baertt\.com\/v5\/user\/(?:app_)?stay(?:\.json)?(?:\?|$)/i
+      match: /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/user\/(?:app_)?stay(?:\.json)?(?:\?|$)/i
     },
     skland: {
       id: "skland",
@@ -1008,19 +1008,19 @@
       } else if (platform.id === "youth_read") {
         var yrUrl = String(ctx.request.url || "");
         var yrBody = "";
-        if (/article\/info\/get(?:\.json)?\?/i.test(yrUrl)) {
+        if (/article\/info(?:\/get)?(?:\.json)?\?/i.test(yrUrl)) {
           var qPos = yrUrl.indexOf("?");
           if (qPos >= 0) yrBody = yrUrl.slice(qPos + 1).split("#", 1)[0].trim();
         } else {
           yrBody = String(ctx.request.body || "").trim();
         }
-        if (!yrBody || yrBody.length < 8 || yrBody.length > 2048 || /[\s\r\n\x00]|&&/.test(yrBody)) return;
+        if (!yrBody || yrBody.length < 8 || yrBody.length > 4096 || /[\s\r\n\x00]|&&/.test(yrBody)) return;
         rawValue = yrBody;
         accountIdentity = "youth_read";
         fingerprint = sha256("yr:" + yrBody);
       } else if (platform.id === "youth_time") {
         var ytBody = String(ctx.request.body || "").trim();
-        if (!ytBody || ytBody.length < 8 || ytBody.length > 2048 || /[\r\n\x00]|&&/.test(ytBody)) return;
+        if (!ytBody || ytBody.length < 8 || ytBody.length > 4096 || /[\r\n\x00]|&&/.test(ytBody)) return;
         rawValue = ytBody;
         accountIdentity = "youth_time";
         fingerprint = sha256("yt:" + ytBody);

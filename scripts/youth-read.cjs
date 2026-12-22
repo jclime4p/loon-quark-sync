@@ -6,9 +6,10 @@ const crypto = require("node:crypto");
 const { parseReadBodies, resolvePairedEnv } = require("./youth-checkin.cjs");
 
 const BAERTT_HOST = "https://ios.baertt.com/v5/";
+const WKANDIAN_HOST = "https://kandian.wkandian.com/v5/";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const DEFAULT_STATE_FILE = path.join(__dirname, ".youth-state.json");
-const UA_KDAPP = "KDApp/2.0.2 (iPhone; iOS 14.5; Scale/3.00)";
+const UA_KDAPP = "KDApp/3.3.5 (iPhone; iOS 17.0; Scale/3.00)";
 
 function defaultSleep(ms) {
   return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
@@ -149,8 +150,8 @@ async function runBatchRead({
   let stateDirty = false;
   const slotReports = [];
 
-  async function callBaertt(apiPath, { method = "POST", body } = {}) {
-    const response = await fetchImpl(BAERTT_HOST + apiPath, {
+  async function callApi(host, apiPath, { method = "POST", body } = {}) {
+    const response = await fetchImpl(host + apiPath, {
       method,
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
@@ -160,8 +161,8 @@ async function runBatchRead({
       },
       ...(body !== undefined ? { body } : {})
     });
-    if (!response.ok) return null;
-    try { return await response.json(); } catch (_) { return null; }
+    if (!response.ok) return { ok: false, json: null };
+    try { return { ok: true, json: await response.json() }; } catch (_) { return { ok: true, json: null }; }
   }
 
   for (const slot of slots) {
@@ -184,16 +185,23 @@ async function runBatchRead({
 
       if (i > 0 && delayMs > 0) await sleepImpl(delayMs);
 
-      const info = await callBaertt("article/info/get.json?" + body, { method: "GET" });
-      if (info && String(info.error_code) === "200007") {
-        state.dead[sha256(body)] = Date.now();
-        deadMarked++;
-        continue;
-      }
-      if (infoDelayMs > 0) await sleepImpl(infoDelayMs);
+      const isWkandian = body.startsWith("zqkd_param=");
+      const host = isWkandian ? WKANDIAN_HOST : BAERTT_HOST;
 
-      const res = await callBaertt("article/complete.json", { method: "POST", body });
-      readsDone++;
+      if (!isWkandian) {
+        const infoRes = await callApi(host, "article/info/get.json?" + body, { method: "GET" });
+        const info = infoRes.json;
+        if (info && String(info.error_code) === "200007") {
+          state.dead[sha256(body)] = Date.now();
+          deadMarked++;
+          continue;
+        }
+        if (infoDelayMs > 0) await sleepImpl(infoDelayMs);
+      }
+
+      const compRes = await callApi(host, "article/complete.json", { method: "POST", body });
+      if (compRes.ok) readsDone++;
+      const res = compRes.json;
       if (res && String(res.error_code) === "0" && res.items) {
         const pts = typeof res.items.read_score === "number"
           ? res.items.read_score
@@ -202,7 +210,8 @@ async function runBatchRead({
       }
       // Report stay duration during each article cycle until reaching 65+ min (covers 5min +50 & 60min +400 tasks).
       if (slot.timeBody && (stayMinutes === null || stayMinutes < 65)) {
-        const stayRes = await callBaertt("user/stay.json", { method: "POST", body: slot.timeBody });
+        const stayHost = slot.timeBody.startsWith("zqkd_param=") ? WKANDIAN_HOST : BAERTT_HOST;
+        const stayRes = (await callApi(stayHost, "user/stay.json", { method: "POST", body: slot.timeBody })).json;
         if (stayRes && Number(stayRes.error_code) === 0 && Number.isFinite(Number(stayRes.time))) {
           stayMinutes = Math.floor(Number(stayRes.time) / 60);
         }
@@ -210,7 +219,8 @@ async function runBatchRead({
     }
 
     if (slot.timeBody && stayMinutes === null) {
-      const stayRes = await callBaertt("user/stay.json", { method: "POST", body: slot.timeBody });
+      const stayHost = slot.timeBody.startsWith("zqkd_param=") ? WKANDIAN_HOST : BAERTT_HOST;
+      const stayRes = (await callApi(stayHost, "user/stay.json", { method: "POST", body: slot.timeBody })).json;
       if (stayRes && Number(stayRes.error_code) === 0 && Number.isFinite(Number(stayRes.time))) {
         stayMinutes = Math.floor(Number(stayRes.time) / 60);
       }
