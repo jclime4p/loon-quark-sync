@@ -108,7 +108,7 @@
       enabledArg: "youth_enabled",
       envArg: "youth_env",
       defaultEnv: "YOUTH_HEADER",
-      match: /^https:\/\/kd\.youth\.cn\/WebApi\/NewTaskIos\/(?:getTaskList|getSign)(?:\?|$)/i,
+      match: /^https?:\/\/kd\.youth\.cn\/(?:WebApi|TaskCenter|taskCenter|h5|wap)\/(?!.*\.(?:js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf)(?:\?|$))/i,
       validateUrl: "https://kd.youth.cn/WebApi/NewTaskIos/getSign"
     },
     youth_read: {
@@ -119,7 +119,7 @@
       envArg: "youth_read_env",
       defaultEnv: "YOUTH_READ",
       appendDelim: "&",
-      match: /^https:\/\/ios\.baertt\.com\/v5\/article\/(?:info\/get\.json\?|complete\.json(?:\?|$))/i
+      match: /^https?:\/\/ios\.baertt\.com\/v5\/article\/(?:info\/get(?:\.json)?\?|complete(?:\.json)?(?:\?|$))/i
     },
     youth_time: {
       id: "youth_time",
@@ -128,7 +128,7 @@
       enabledArg: "youth_enabled",
       envArg: "youth_time_env",
       defaultEnv: "YOUTH_TIME",
-      match: /^https:\/\/ios\.baertt\.com\/v5\/user\/stay\.json(?:\?|$)/i
+      match: /^https?:\/\/ios\.baertt\.com\/v5\/user\/(?:app_)?stay(?:\.json)?(?:\?|$)/i
     },
     skland: {
       id: "skland",
@@ -606,14 +606,18 @@
     };
   }
 
-  function extractYouthHeader(url, headers) {
-    var sources = [String(header(headers, "referer") || ""), String(url || "")];
+  function extractYouthHeader(url, headers, body) {
+    var sources = [
+      String(header(headers, "referer") || ""),
+      String(url || ""),
+      String(body || "")
+    ];
     for (var i = 0; i < sources.length; i++) {
       var src = sources[i];
       if (!src) continue;
-      var uidM = /(?:[?&]|^)uid=(\d{4,20})(?:&|$)/.exec(src);
-      var ckM = /(?:[?&]|^)cookie=([_a-zA-Z0-9-]{6,256})(?:&|$)/.exec(src);
-      var idM = /(?:[?&]|^)cookie_id=([a-zA-Z0-9]{4,128})(?:&|$)/.exec(src);
+      var uidM = /(?:[?&]|^)uid=(\d{4,20})(?=[&#]|$)/.exec(src);
+      var ckM = /(?:[?&]|^)cookie=([_a-zA-Z0-9.%-]{6,256})(?=[&#]|$)/.exec(src);
+      var idM = /(?:[?&]|^)cookie_id=([_a-zA-Z0-9-]{4,128})(?=[&#]|$)/.exec(src);
       if (uidM && ckM && idM) {
         return {
           uid: uidM[1],
@@ -995,7 +999,7 @@
         accountIdentity = om.openid ? ("wx:" + om.openid) : (om.newOppoSid || om.tokenSid);
         fingerprint = sha256((om.newOppoSid || om.tokenSid) + "\n" + om.openid + "\n" + om.activityId);
       } else if (platform.id === "youth") {
-        var ym = extractYouthHeader(ctx.request.url || "", ctx.request.headers);
+        var ym = extractYouthHeader(ctx.request.url || "", ctx.request.headers, ctx.request.body || "");
         if (!ym) return;
         extraMeta.youthMeta = ym;
         rawValue = ym.canonical;
@@ -1004,7 +1008,7 @@
       } else if (platform.id === "youth_read") {
         var yrUrl = String(ctx.request.url || "");
         var yrBody = "";
-        if (/article\/info\/get\.json\?/i.test(yrUrl)) {
+        if (/article\/info\/get(?:\.json)?\?/i.test(yrUrl)) {
           var qPos = yrUrl.indexOf("?");
           if (qPos >= 0) yrBody = yrUrl.slice(qPos + 1).split("#", 1)[0].trim();
         } else {

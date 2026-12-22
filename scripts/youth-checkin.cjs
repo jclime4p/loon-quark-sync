@@ -22,9 +22,9 @@ function parseYouthHeader(raw, envName = "YOUTH_HEADER") {
     throw new Error(`请配置单账号 ${envName}，不支持多账号拼接`);
   }
   const trimmed = raw.trim();
-  const uidMatch = /(?:^|[?&])uid=(\d{4,20})(?:&|$)/.exec(trimmed);
-  const cookieMatch = /(?:^|[?&])cookie=([_a-zA-Z0-9-]{6,256})(?:&|$)/.exec(trimmed);
-  const cookieIdMatch = /(?:^|[?&])cookie_id=([a-zA-Z0-9]{4,128})(?:&|$)/.exec(trimmed);
+  const uidMatch = /(?:^|[?&])uid=(\d{4,20})(?=[&#]|$)/.exec(trimmed);
+  const cookieMatch = /(?:^|[?&])cookie=([_a-zA-Z0-9.%-]{6,256})(?=[&#]|$)/.exec(trimmed);
+  const cookieIdMatch = /(?:^|[?&])cookie_id=([_a-zA-Z0-9-]{4,128})(?=[&#]|$)/.exec(trimmed);
   if (!uidMatch || !cookieMatch || !cookieIdMatch) {
     throw new Error(`${envName} 缺少 uid、cookie 或 cookie_id，请在中青看点 App 打开任务中心重新采集`);
   }
