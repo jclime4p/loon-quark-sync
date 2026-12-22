@@ -1214,14 +1214,27 @@
           }
         }
       } else if (platform.id === "youth") {
-        var yRes = await requestJson("中青看点", "post", platform.validateUrl + "?uid=" + encodeURIComponent(extraMeta.youthMeta.uid), {
-          Accept: "*/*",
-          Referer: "https://kd.youth.cn/h5/20190301taskcenter/ios/index.html?" + rawValue,
-          "User-Agent": UA_MOBILE,
-          "X-Requested-With": "XMLHttpRequest"
-        }, "", alive);
-        if (!yRes.data || Number(yRes.data.status) !== 1 || !yRes.data.data || !yRes.data.data.user) {
-          fail("中青看点登录态验证失败，请在中青看点 App 进入任务中心重新获取");
+        var youthOk = false;
+        try {
+          var yRes = await requestJson("中青看点", "post", platform.validateUrl + "?uid=" + encodeURIComponent(extraMeta.youthMeta.uid), {
+            Accept: "*/*",
+            Referer: "https://kd.youth.cn/h5/20190301taskcenter/ios/index.html?" + rawValue,
+            "User-Agent": UA_MOBILE,
+            "X-Requested-With": "XMLHttpRequest"
+          }, undefined, alive);
+          youthOk = Boolean(yRes.data && Number(yRes.data.status) === 1 && yRes.data.data && yRes.data.data.user);
+        } catch (_) {}
+        if (!youthOk) {
+          var yFb = await requestJson("中青看点", "get", "https://kd.youth.cn/wap/user/balance?" + rawValue, {
+            Accept: "*/*",
+            Referer: "https://kd.youth.cn/html/income/index.html/?" + rawValue,
+            "User-Agent": UA_MOBILE,
+            "X-Requested-With": "XMLHttpRequest"
+          }, undefined, alive);
+          youthOk = Boolean(yFb.data && Number(yFb.data.status) === 0);
+        }
+        if (!youthOk) {
+          fail("中青看点登录态验证失败，请在中青看点 App 点「我的 → 提现/收益明细」重新获取");
         }
       } else if (platform.id === "skland") {
         var sRes = await requestJson("森空岛", "post", platform.validateUrl, {

@@ -174,6 +174,7 @@ async function runBatchRead({
     const toRun = Math.min(batch, pool.length);
     let gained = 0;
     let readsDone = 0;
+    let encryptedDone = 0;
     let deadMarked = 0;
     let stayMinutes = null;
 
@@ -200,7 +201,10 @@ async function runBatchRead({
       }
 
       const compRes = await callApi(host, "article/complete.json", { method: "POST", body });
-      if (compRes.ok) readsDone++;
+      if (compRes.ok) {
+        readsDone++;
+        if (isWkandian && !compRes.json) encryptedDone++;
+      }
       const res = compRes.json;
       if (res && String(res.error_code) === "0" && res.items) {
         const pts = typeof res.items.read_score === "number"
@@ -230,6 +234,7 @@ async function runBatchRead({
       envName: slot.envName,
       poolSize: pool.length,
       readsDone,
+      encryptedDone,
       gained,
       deadMarked,
       stayMinutes
@@ -246,9 +251,15 @@ function formatSummaryLine(report) {
   const details = report.slots.map(s => {
     const stay = s.stayMinutes !== null ? `，阅读时长 ${s.stayMinutes} 分钟` : "";
     const dead = s.deadMarked > 0 ? `，自动跳过失效包 ${s.deadMarked} 个` : "";
-    return `${s.envName}: 读 ${s.readsDone}/${s.poolSize} 篇 +${s.gained} 青豆${stay}${dead}`;
+    const gainText = s.gained > 0
+      ? ` +${s.gained} 青豆`
+      : (s.encryptedDone > 0 ? "（新版加密响应，到账见收益明细）" : " +0 青豆");
+    return `${s.envName}: 读 ${s.readsDone}/${s.poolSize} 篇${gainText}${stay}${dead}`;
   });
-  return `中青看点批量阅读完成（共读 ${report.totalReads} 次，+${report.totalGained} 青豆）；${details.join(" | ")}`;
+  const headGain = report.totalGained > 0
+    ? `，+${report.totalGained} 青豆`
+    : (report.slots.every(s => s.encryptedDone > 0) ? "（新版加密响应）" : "，+0 青豆");
+  return `中青看点批量阅读完成（共读 ${report.totalReads} 次${headGain}）；${details.join(" | ")}`;
 }
 
 const USAGE = "用法：node scripts/youth-read.cjs [--batch 3] [--delay-ms 25000] [--info-delay-ms 8000] [--env YOUTH_READ] [--no-scan] [--state-file 路径] [--json]";
