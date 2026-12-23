@@ -452,7 +452,8 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
     eggOrder.push({ url, body: options.body });
     if (url.includes("NewTaskIos/getSign")) return { ok: true, status: 200, json: async () => ({ status: 1, data: { is_sign: true, sign_day: 3, user: { score: 2000, money: "2.00" } } }) };
     if (url === "https://kandian.wkandian.com/V5/CommonReward/toGetReward.json") {
-      return { ok: true, status: 200, text: async () => "x".repeat(128) };
+      const len = options.body && options.body.includes("22222") ? 364 : 128;
+      return { ok: true, status: 200, text: async () => "x".repeat(len) };
     }
     if (url === "https://ios.baertt.com/v5/CommonReward/toGetReward.json") {
       return { ok: true, status: 200, json: async () => ({ success: true, items: { score: 35 } }) };
@@ -482,7 +483,7 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
   });
   assert.equal(rEggEnc.okCount, 1);
   assert.equal(rEggEnc.accounts[0].result.gained, 210);
-  assert.ok(rEggEnc.accounts[0].result.details.includes("通用领奖(已提交2次,响应128B/128B)"));
+  assert.ok(rEggEnc.accounts[0].result.details.includes("通用领奖(命中1/2,响应128B/364B)"));
   assert.ok(rEggEnc.accounts[0].result.details.includes("抽奖赚+200"));
   const firstRewardIdx = eggOrder.findIndex(c => c.url.includes("toGetReward.json"));
   const rotaryIdx = eggOrder.findIndex(c => c.url.includes("turnRotary"));

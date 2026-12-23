@@ -68,7 +68,7 @@ function parseCliArgs(argv, env = process.env) {
     ? Number(env.YOUTH_REWARD_COUNT)
     : ((env && env.YOUTH_EGG_COUNT !== undefined && String(env.YOUTH_EGG_COUNT).trim() !== "")
       ? Number(env.YOUTH_EGG_COUNT)
-      : 6);
+      : 15);
   let rotaryCount = 10;
   let rotaryDelayMs = 8000;
   let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
@@ -132,8 +132,8 @@ function parseCliArgs(argv, env = process.env) {
   if (readEnvName && !ENV_NAME_RE.test(readEnvName)) throw new Error("参数 --read-env 不合法");
   if (timeEnvName && !ENV_NAME_RE.test(timeEnvName)) throw new Error("参数 --time-env 不合法");
   if (eggEnvName && !ENV_NAME_RE.test(eggEnvName)) throw new Error("参数 --egg-env 不合法");
-  if (!Number.isInteger(eggCount) || eggCount < 0 || eggCount > 6) {
-    throw new Error("参数 --egg 应为 0 至 6 的整数");
+  if (!Number.isInteger(eggCount) || eggCount < 0 || eggCount > 30) {
+    throw new Error("参数 --egg 应为 0 至 30 的整数");
   }
   if (!Number.isInteger(rotaryCount) || rotaryCount < 0 || rotaryCount > 30) {
     throw new Error("参数 --rotary 应为 0 至 30 的整数");
@@ -192,7 +192,7 @@ async function checkin({
   eggBody = "",
   checkOnly = false,
   punchCard = true,
-  eggCount = 6,
+  eggCount = 15,
   rotaryCount = 5,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -595,6 +595,7 @@ async function checkin({
     let rewardPts = 0;
     let rewardOk = 0;
     let rewardEnc = 0;
+    let rewardHits = 0;
     const rewardLens = [];
     for (let e = 0; e < toRun; e++) {
       if (e > 0 && rotaryDelayMs > 0) await sleepImpl(Math.min(2000, rotaryDelayMs));
@@ -616,6 +617,7 @@ async function checkin({
         }
       } else {
         rewardEnc++;
+        if (eRes.textLen >= 250) rewardHits++;
         if (eRes.textLen > 0) rewardLens.push(`${eRes.textLen}B`);
       }
     }
@@ -623,8 +625,13 @@ async function checkin({
       gained += rewardPts;
       details.push(`通用领奖(${rewardOk}次)+${rewardPts}`);
     } else if (rewardEnc > 0 || rewardOk > 0) {
+      const totalSub = rewardEnc + rewardOk;
       const lenNote = rewardLens.length ? `,响应${rewardLens.join("/")}` : "";
-      details.push(`通用领奖(已提交${rewardEnc + rewardOk}次${lenNote})`);
+      if (rewardHits > 0) {
+        details.push(`通用领奖(命中${rewardHits}/${totalSub}${lenNote})`);
+      } else {
+        details.push(`通用领奖(已提交${totalSub}次${lenNote})`);
+      }
     }
   }
 
@@ -671,7 +678,7 @@ async function checkinAll({
   eggEnvName = "",
   checkOnly = false,
   punchCard = true,
-  eggCount = 6,
+  eggCount = 15,
   rotaryCount = 10,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
