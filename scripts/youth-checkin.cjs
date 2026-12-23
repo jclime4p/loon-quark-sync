@@ -289,7 +289,7 @@ async function checkin({
   }
 
   async function appRewardPost(body) {
-    if (!body) return { ok: false, json: null };
+    if (!body) return { ok: false, status: 0, json: null, textLen: 0 };
     const isWkandian = body.startsWith("zqkd_param=");
     const targetUrl = isWkandian
       ? WKANDIAN_HOST + "V5/CommonReward/toGetReward.json"
@@ -305,10 +305,17 @@ async function checkin({
         },
         body
       });
-      if (!response.ok) return { ok: false, json: null };
-      try { return { ok: true, json: await response.json() }; } catch (_) { return { ok: true, json: null }; }
+      const status = Number(response.status) || 0;
+      if (!response.ok) return { ok: false, status, json: null, textLen: 0 };
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch (_) {}
+        return { ok: true, status, json: parsed, textLen: text.length };
+      }
+      try { return { ok: true, status, json: await response.json(), textLen: 0 }; } catch (_) { return { ok: true, status, json: null, textLen: 0 }; }
     } catch (_) {
-      return { ok: false, json: null };
+      return { ok: false, status: 0, json: null, textLen: 0 };
     }
   }
 
@@ -407,6 +414,7 @@ async function checkin({
     let eggPts = 0;
     let eggOk = 0;
     let eggEnc = 0;
+    const eggLens = [];
     for (let e = 0; e < eggCount; e++) {
       if (e > 0 && rotaryDelayMs > 0) await sleepImpl(Math.min(3000, rotaryDelayMs));
       const payload = eggList[(startIdx + e) % eggList.length];
@@ -427,13 +435,15 @@ async function checkin({
         }
       } else {
         eggEnc++;
+        if (eRes.textLen > 0) eggLens.push(`${eRes.textLen}B`);
       }
     }
     if (eggPts > 0) {
       gained += eggPts;
       details.push(`金蛋(${eggOk}次)+${eggPts}`);
     } else if (eggEnc > 0 || eggOk > 0) {
-      details.push(`金蛋(已提交${eggEnc + eggOk}次)`);
+      const lenNote = eggLens.length ? `,响应${eggLens.join("/")}` : "";
+      details.push(`金蛋(已提交${eggEnc + eggOk}次${lenNote})`);
     }
   }
 
@@ -492,6 +502,12 @@ async function checkin({
             gained += Number(vReward.score);
             details.push(`福利视频+${Number(vReward.score)}`);
           }
+        } else if (typeof daily.title === "string" && daily.title.includes("金蛋")) {
+          const dId = sanitizeLabel(String(daily.id ?? ""));
+          const dAct = sanitizeLabel(String(daily.action ?? ""));
+          const dRew = sanitizeLabel(String(daily.reward_action ?? ""));
+          const dEvt = sanitizeLabel(String(daily.event ?? ""));
+          details.push(`金蛋任务(id=${dId || "?"},act=${dAct || "-"},rew=${dRew || "-"},evt=${dEvt || "-"})`);
         }
       }
     }

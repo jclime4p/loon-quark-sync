@@ -452,7 +452,7 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
     eggOrder.push({ url, body: options.body });
     if (url.includes("NewTaskIos/getSign")) return { ok: true, status: 200, json: async () => ({ status: 1, data: { is_sign: true, sign_day: 3, user: { score: 2000, money: "2.00" } } }) };
     if (url === "https://kandian.wkandian.com/V5/CommonReward/toGetReward.json") {
-      return { ok: true, status: 200, json: async () => { throw new SyntaxError("encrypted"); } };
+      return { ok: true, status: 200, text: async () => "x".repeat(128) };
     }
     if (url === "https://ios.baertt.com/v5/CommonReward/toGetReward.json") {
       return { ok: true, status: 200, json: async () => ({ success: true, items: { score: 35 } }) };
@@ -479,7 +479,7 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
   });
   assert.equal(rEggEnc.okCount, 1);
   assert.equal(rEggEnc.accounts[0].result.gained, 200);
-  assert.ok(rEggEnc.accounts[0].result.details.includes("金蛋(已提交2次)"));
+  assert.ok(rEggEnc.accounts[0].result.details.includes("金蛋(已提交2次,响应128B/128B)"));
   assert.ok(rEggEnc.accounts[0].result.details.includes("砸6个小视频金蛋+200"));
   const firstEggIdx = eggOrder.findIndex(c => c.url.includes("toGetReward.json"));
   const taskListIdx = eggOrder.findIndex(c => c.url.includes("getTaskList"));
