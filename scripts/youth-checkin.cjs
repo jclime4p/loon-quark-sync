@@ -64,9 +64,11 @@ function parseCliArgs(argv, env = process.env) {
   let explicitEnv = false;
   let scanPrefix = true;
   let punchCard = !(env && String(env.YOUTH_PUNCH_CARD || "").trim().toLowerCase() === "false");
-  let eggCount = (env && env.YOUTH_EGG_COUNT !== undefined && String(env.YOUTH_EGG_COUNT).trim() !== "")
-    ? Number(env.YOUTH_EGG_COUNT)
-    : 2;
+  let eggCount = (env && env.YOUTH_REWARD_COUNT !== undefined && String(env.YOUTH_REWARD_COUNT).trim() !== "")
+    ? Number(env.YOUTH_REWARD_COUNT)
+    : ((env && env.YOUTH_EGG_COUNT !== undefined && String(env.YOUTH_EGG_COUNT).trim() !== "")
+      ? Number(env.YOUTH_EGG_COUNT)
+      : 6);
   let rotaryCount = 10;
   let rotaryDelayMs = 8000;
   let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
@@ -190,7 +192,7 @@ async function checkin({
   eggBody = "",
   checkOnly = false,
   punchCard = true,
-  eggCount = 2,
+  eggCount = 6,
   rotaryCount = 5,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -408,45 +410,6 @@ async function checkin({
     }
   }
 
-  // 3b. Small-video Golden Egg smash replay (run BEFORE getTaskList so 6/6 +200 bonus is claimed right away)
-  if (eggList.length > 0 && eggCount > 0) {
-    const startIdx = eggList.length > 1 ? beijingHour(nowImpl()) % eggList.length : 0;
-    let eggPts = 0;
-    let eggOk = 0;
-    let eggEnc = 0;
-    const eggLens = [];
-    for (let e = 0; e < eggCount; e++) {
-      if (e > 0 && rotaryDelayMs > 0) await sleepImpl(Math.min(3000, rotaryDelayMs));
-      const payload = eggList[(startIdx + e) % eggList.length];
-      const eRes = await appRewardPost(payload);
-      if (!eRes.ok) continue;
-      const ej = eRes.json;
-      if (ej) {
-        const pts = Number(
-          (ej.items && (ej.items.score ?? ej.items.gold ?? ej.items.reward)) ??
-          (ej.data && (ej.data.score ?? ej.data.gold ?? ej.data.reward)) ??
-          ej.score ?? 0
-        ) || 0;
-        if (pts > 0) {
-          eggPts += pts;
-          eggOk++;
-        } else if (ej.success === true || String(ej.error_code) === "0" || Number(ej.status) === 1) {
-          eggOk++;
-        }
-      } else {
-        eggEnc++;
-        if (eRes.textLen > 0) eggLens.push(`${eRes.textLen}B`);
-      }
-    }
-    if (eggPts > 0) {
-      gained += eggPts;
-      details.push(`金蛋(${eggOk}次)+${eggPts}`);
-    } else if (eggEnc > 0 || eggOk > 0) {
-      const lenNote = eggLens.length ? `,响应${eggLens.join("/")}` : "";
-      details.push(`金蛋(已提交${eggEnc + eggOk}次${lenNote})`);
-    }
-  }
-
   // 4. Task center (claim completed task rewards, friend sign-in red packets, optional stay duration)
   const taskRes = await kdCall("WebApi/NewTaskIos/getTaskList?", { method: "POST" });
   if (taskRes && Number(taskRes.status) === 1) {
@@ -471,7 +434,7 @@ async function checkin({
     const dailyList = taskRes.list && Array.isArray(taskRes.list.daily) ? taskRes.list.daily : [];
     for (const daily of dailyList) {
       if (!daily) continue;
-      if (String(daily.status) === "1" && daily.action && daily.reward_action) {
+      if (String(daily.status) === "1" && daily.reward_action) {
         await sleepImpl(Math.min(500, rotaryDelayMs || 0));
         const actRes = await kdCall(`WebApi/NewTaskIos/sendTwentyScore?action=${encodeURIComponent(String(daily.reward_action))}`, { method: "GET" });
         if (actRes && Number(actRes.status) === 1 && Number(actRes.score) > 0) {
@@ -502,12 +465,6 @@ async function checkin({
             gained += Number(vReward.score);
             details.push(`福利视频+${Number(vReward.score)}`);
           }
-        } else if (typeof daily.title === "string" && daily.title.includes("金蛋")) {
-          const dId = sanitizeLabel(String(daily.id ?? ""));
-          const dAct = sanitizeLabel(String(daily.action ?? ""));
-          const dRew = sanitizeLabel(String(daily.reward_action ?? ""));
-          const dEvt = sanitizeLabel(String(daily.event ?? ""));
-          details.push(`金蛋任务(id=${dId || "?"},act=${dAct || "-"},rew=${dRew || "-"},evt=${dEvt || "-"})`);
         }
       }
     }
@@ -631,6 +588,46 @@ async function checkin({
     details.push(`转盘(${rotarySpins}次)+${rotaryGained}`);
   }
 
+  // 7b. CommonReward/toGetReward.json replay (runs AFTER rotary spins so 100/100 & other App task rewards can be claimed in the same run)
+  if (eggList.length > 0 && eggCount > 0) {
+    const toRun = Math.min(eggList.length, eggCount);
+    const startIdx = eggList.length > toRun ? beijingHour(nowImpl()) % eggList.length : 0;
+    let rewardPts = 0;
+    let rewardOk = 0;
+    let rewardEnc = 0;
+    const rewardLens = [];
+    for (let e = 0; e < toRun; e++) {
+      if (e > 0 && rotaryDelayMs > 0) await sleepImpl(Math.min(2000, rotaryDelayMs));
+      const payload = eggList[(startIdx + e) % eggList.length];
+      const eRes = await appRewardPost(payload);
+      if (!eRes.ok) continue;
+      const ej = eRes.json;
+      if (ej) {
+        const pts = Number(
+          (ej.items && (ej.items.score ?? ej.items.gold ?? ej.items.reward)) ??
+          (ej.data && (ej.data.score ?? ej.data.gold ?? ej.data.reward)) ??
+          ej.score ?? 0
+        ) || 0;
+        if (pts > 0) {
+          rewardPts += pts;
+          rewardOk++;
+        } else if (ej.success === true || String(ej.error_code) === "0" || Number(ej.status) === 1) {
+          rewardOk++;
+        }
+      } else {
+        rewardEnc++;
+        if (eRes.textLen > 0) rewardLens.push(`${eRes.textLen}B`);
+      }
+    }
+    if (rewardPts > 0) {
+      gained += rewardPts;
+      details.push(`通用领奖(${rewardOk}次)+${rewardPts}`);
+    } else if (rewardEnc > 0 || rewardOk > 0) {
+      const lenNote = rewardLens.length ? `,响应${rewardLens.join("/")}` : "";
+      details.push(`通用领奖(已提交${rewardEnc + rewardOk}次${lenNote})`);
+    }
+  }
+
   // 8. Fetch today's balance summary
   let todayTotal = null;
   const balRes = await kdCall(`wap/user/balance?${auth.canonical}`, { method: "GET" });
@@ -674,7 +671,7 @@ async function checkinAll({
   eggEnvName = "",
   checkOnly = false,
   punchCard = true,
-  eggCount = 2,
+  eggCount = 6,
   rotaryCount = 10,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -695,7 +692,10 @@ async function checkinAll({
         header: env[slot],
         readBody: resolvePairedEnv(env, slot, "YOUTH_READ", names.length === 1 ? readEnvName : ""),
         timeBody: resolvePairedEnv(env, slot, "YOUTH_TIME", names.length === 1 ? timeEnvName : ""),
-        eggBody: resolvePairedEnv(env, slot, "YOUTH_EGG", names.length === 1 ? eggEnvName : ""),
+        eggBody: [
+          resolvePairedEnv(env, slot, "YOUTH_REWARD", ""),
+          resolvePairedEnv(env, slot, "YOUTH_EGG", names.length === 1 ? eggEnvName : "")
+        ].filter(Boolean).join("&"),
         checkOnly,
         punchCard,
         eggCount,

@@ -134,7 +134,7 @@
     },
     youth_egg: {
       id: "youth_egg",
-      label: "中青金蛋奖励包",
+      label: "中青通用领奖包",
       subOf: "youth",
       enabledArg: "youth_enabled",
       envArg: "youth_egg_env",
@@ -1298,7 +1298,7 @@
         if (platform.id === "youth_read") {
           tell("中青阅读包已追加同步（共 " + (upsertRes.itemCount || 1) + " 个）到 " + upsertRes.envName);
         } else if (platform.id === "youth_egg") {
-          tell("中青金蛋包已追加同步（共 " + (upsertRes.itemCount || 1) + " 个）到 " + upsertRes.envName);
+          tell("中青通用领奖包已追加同步（共 " + (upsertRes.itemCount || 1) + " 个）到 " + upsertRes.envName);
         } else {
           var verb = upsertRes.status === "updated" ? "已覆盖更新到 " : "已同步到 ";
           tell(platform.label + "凭据验证通过，" + verb + upsertRes.envName);

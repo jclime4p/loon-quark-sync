@@ -446,7 +446,7 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
   assert.equal(rMorning.gained, 88);
   assert.ok(rMorning.details.includes("早起打卡成功"));
 
-  // Golden Egg replay: runs BEFORE getTaskList, supports encrypted wkandian V5/CommonReward/toGetReward.json & plain baertt JSON
+  // CommonReward/toGetReward.json replay: runs AFTER rotary spins, supports encrypted wkandian & plain baertt JSON
   const eggOrder = [];
   const eggFetch = async (url, options = {}) => {
     eggOrder.push({ url, body: options.body });
@@ -458,10 +458,13 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
       return { ok: true, status: 200, json: async () => ({ success: true, items: { score: 35 } }) };
     }
     if (url.includes("getTaskList")) {
-      return { ok: true, status: 200, json: async () => ({ status: 1, list: { daily: [{ status: "1", action: "egg", reward_action: "egg_6", title: "砸6个小视频金蛋" }] } }) };
+      return { ok: true, status: 200, json: async () => ({ status: 1, list: { daily: [{ status: "1", action: "", reward_action: "rotary_100", title: "抽奖赚" }] } }) };
     }
-    if (url.includes("sendTwentyScore?action=egg_6")) {
+    if (url.includes("sendTwentyScore?action=rotary_100")) {
       return { ok: true, status: 200, json: async () => ({ status: 1, score: 200 }) };
+    }
+    if (url.includes("turnRotary")) {
+      return { ok: true, status: 200, json: async () => ({ status: 1, data: { score: 10, remainTurn: 0, doubleNum: 0, chestOpen: [] } }) };
     }
     return { ok: true, status: 200, json: async () => ({ status: 0 }) };
   };
@@ -470,33 +473,33 @@ test("youth: signs in, claims timed packet/hourly box/ad video/rotary and reads 
       YOUTH_HEADER_E1: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
       YOUTH_EGG_E1: "zqkd_param=egg_enc_11111&zqkd_param=egg_enc_22222"
     },
-    eggCount: 2,
-    rotaryCount: 0,
+    eggCount: 6,
+    rotaryCount: 1,
     rotaryDelayMs: 0,
     punchCard: false,
     fetchImpl: eggFetch,
     sleepImpl: async () => {}
   });
   assert.equal(rEggEnc.okCount, 1);
-  assert.equal(rEggEnc.accounts[0].result.gained, 200);
-  assert.ok(rEggEnc.accounts[0].result.details.includes("金蛋(已提交2次,响应128B/128B)"));
-  assert.ok(rEggEnc.accounts[0].result.details.includes("砸6个小视频金蛋+200"));
-  const firstEggIdx = eggOrder.findIndex(c => c.url.includes("toGetReward.json"));
-  const taskListIdx = eggOrder.findIndex(c => c.url.includes("getTaskList"));
-  assert.ok(firstEggIdx > 0 && firstEggIdx < taskListIdx, "golden egg smash must run before getTaskList");
+  assert.equal(rEggEnc.accounts[0].result.gained, 210);
+  assert.ok(rEggEnc.accounts[0].result.details.includes("通用领奖(已提交2次,响应128B/128B)"));
+  assert.ok(rEggEnc.accounts[0].result.details.includes("抽奖赚+200"));
+  const firstRewardIdx = eggOrder.findIndex(c => c.url.includes("toGetReward.json"));
+  const rotaryIdx = eggOrder.findIndex(c => c.url.includes("turnRotary"));
+  assert.ok(rotaryIdx > 0 && firstRewardIdx > rotaryIdx, "common reward replay must run after rotary spins");
 
   const rEggPlain = await youth.checkin({
     header: "&uid=123456&cookie=ck_abc123&cookie_id=cid999",
     eggBody: "p=egg_plain_11111",
-    eggCount: 2,
+    eggCount: 6,
     rotaryCount: 0,
     rotaryDelayMs: 0,
     punchCard: false,
     fetchImpl: eggFetch,
     sleepImpl: async () => {}
   });
-  assert.equal(rEggPlain.gained, 270);
-  assert.ok(rEggPlain.details.includes("金蛋(2次)+70"));
+  assert.equal(rEggPlain.gained, 235);
+  assert.ok(rEggPlain.details.includes("通用领奖(1次)+35"));
   assert.equal(youth.parseCliArgs([], { YOUTH_EGG_COUNT: "0" }).eggCount, 0);
 });
 

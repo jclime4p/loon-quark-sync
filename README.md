@@ -240,12 +240,12 @@ node tools/build-plugin.cjs https://你的静态文件地址/目录
   - `YOUTH_HEADER`（必需）：`&uid=...&cookie=...&cookie_id=...`
   - `YOUTH_READ`（可选，多篇自动 `&` 拼接）：阅读文章/视频的 `zqkd_param=` 或 `p=` 参数（抓越多篇阅读收益越高）
   - `YOUTH_TIME`（可选）：阅读时长 `user/stay.json` 的请求体
-  - `YOUTH_EGG`（可选，多个自动 `&` 拼接）：小视频砸金蛋领奖接口 `V5/CommonReward/toGetReward.json` 的 `zqkd_param=` 请求体
+  - `YOUTH_EGG` / `YOUTH_REWARD`（可选，多个自动 `&` 拼接）：新版 App 通用任务领奖接口 `V5/CommonReward/toGetReward.json` 的 `zqkd_param=` 请求体（如 `抽奖赚 100/100 +200` 等任务页「领取」按钮）
 - **Loon 自动抓取（一键开关全自动）**：
   1. 打开 `开启中青看点采集`。
   2. 打开手机 **中青看点 App** → 点底栏 **「我的」** → 点一下顶部的 **「总青豆 / 收益明细 / 提现」** 或 **「阅读时长」**（命中 `kd.youth.cn/html/income/index.html`、`wap/user/balance`、`user/read_timer` 即刻自动校验并同步 `YOUTH_HEADER_*`）。
   3. 再随意点开 **3–10 篇文章或小视频**（每篇停留到倒计时转圈进豆，命中 `kandian.wkandian.com/v5/article/complete.json` 或 `info.json` 时会自动去重追加到同后缀的 `YOUTH_READ_*`）。
-  4. （可选）去 **「小视频」** 频道手动砸 **1–3 个金蛋**（看完广告返回领奖，命中 `kandian.wkandian.com/V5/CommonReward/toGetReward.json` 后会自动去重追加到同后缀的 `YOUTH_EGG_*`）。
+  4. （可选）在 App 任务页手动点一次已完成的 **「领取」** 按钮（如 `抽奖赚 100/100 +200`），命中 `kandian.wkandian.com/V5/CommonReward/toGetReward.json` 后会自动去重追加到同后缀的 `YOUTH_EGG_*`（脚本每轮转盘后自动重放，可用 `YOUTH_EGG_COUNT=0` 关闭）。
 - **从 `elecV2P` 直接迁移（免重新抓包）**：
   - 打开 `elecV2P` 后台「STORE」页（或群晖映射目录 `elecV2P/script/Store/`），把原 `youthheader_zq` 填入 Arcadia `YOUTH_HEADER`、`youth_autoread`（或 `zqgetbody_body`）填入 `YOUTH_READ`、`autotime_zq`（或 `readtime_zq`）填入 `YOUTH_TIME` 即可无缝接管。
 - **Arcadia 全自动满收益定时任务（免手动建任务）**：
