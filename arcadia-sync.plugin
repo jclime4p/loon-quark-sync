@@ -21,7 +21,7 @@ cloud189_enabled = switch,false,type=boolean,tag=开启天翼云盘采集
 netease_enabled = switch,false,type=boolean,tag=开启网易云音乐采集
 sf_enabled = switch,false,type=boolean,tag=开启顺丰速运采集
 oppo_enabled = switch,false,type=boolean,tag=开启 OPPO 商城采集
-youth_enabled = switch,false,type=boolean,tag=开启中青看点采集,desc=同时采集任务中心 Header、阅读包、阅读时长与通用领奖包（自动追加去重）
+youth_enabled = switch,false,type=boolean,tag=开启中青看点采集,desc=同时采集任务中心 Header、阅读包（自动追加去重）与阅读时长
 skland_enabled = switch,false,type=boolean,tag=开启森空岛采集
 bilibili_enabled = switch,false,type=boolean,tag=开启 B 站采集
 tieba_enabled = switch,false,type=boolean,tag=开启贴吧采集
@@ -41,7 +41,6 @@ request if ${url} ~= /^https:\/\/(?:hd\.opposhop\.cn\/api|msec\.opposhop\.cn)\/c
 request if ${url} ~= /^https?:\/\/kd\.youth\.cn\/(?:WebApi|TaskCenter|taskCenter|h5|wap|html|user)\/(?!.*\.(?:js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf)(?:\?|$))/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${youth_enabled}}) with enable=${youth_enabled}, requires_body=true, tag="Arcadia-中青看点采集", timeout=15
 request if ${url} ~= /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/article\/(?:info(?:\/get)?(?:\.json)?\?|complete(?:\.json)?(?:\?|$))/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${youth_enabled}}) with enable=${youth_enabled}, requires_body=true, tag="Arcadia-中青阅读包采集", timeout=15
 request if ${url} ~= /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/user\/(?:app_)?stay(?:\.json)?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${youth_enabled}}) with enable=${youth_enabled}, requires_body=true, tag="Arcadia-中青阅读时长采集", timeout=15
-request if ${url} ~= /^https?:\/\/(?:ios\.baertt\.com|kandian\.wkandian\.com)\/v5\/CommonReward\/toGetReward(?:\.json)?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${youth_enabled}}) with enable=${youth_enabled}, requires_body=true, tag="Arcadia-中青通用领奖采集", timeout=15
 response if ${url} ~= /^https:\/\/web-api\.skland\.com\/account\/info\/hg\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${skland_enabled}}) with enable=${skland_enabled}, requires_body=true, tag="Arcadia-森空岛采集", timeout=15
 request if ${url} ~= /^https:\/\/api\.bilibili\.com\/x\/web-interface\/nav\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${bilibili_enabled}}) with enable=${bilibili_enabled}, tag="Arcadia-B站采集", timeout=15
 request if ${url} ~= /^https:\/\/tieba\.baidu\.com\/(?:dc\/common\/tbs|mo\/q\/newmoindex)\/?(?:\?|$)/i then script("https://raw.githubusercontent.com/jclime4p/loon-quark-sync/main/arcadia-sync.js", {${server}, ${token}, ${device_tag}, ${notify}, ${cooldown}, ${tieba_enabled}}) with enable=${tieba_enabled}, tag="Arcadia-贴吧采集", timeout=15

@@ -379,7 +379,7 @@ test("disabled platform performs zero network calls and reset clears all platfor
   await sync.run(f.ctx);
   assert.equal(f.store.has(cfg.platformKey("quark")), false);
   assert.equal(f.store.has(cfg.baseKey + ":setup"), false);
-  assert.match(f.notifications[0], /已清除本机 16 个平台/);
+  assert.match(f.notifications[0], /已清除本机 15 个平台/);
 });
 
 test("captures Quark mobile App kps/sign/vcode credentials and gives clear guidance when web cap_sign is absent", async () => {
@@ -515,17 +515,6 @@ test("captures Youth header, appends deduplicated Youth read bodies, and syncs Y
   f.ctx.request = { url: "https://ios.baertt.com/v5/user/stay.json", headers: {}, body: "p=stay_payload_abc123" };
   await sync.run(f.ctx);
   assert.equal(f.envs.get("YOUTH_TIME_" + suffix).value, "p=stay_payload_abc123");
-
-  // 3b) Small-video Golden Egg toGetReward.json POST bodies append cleanly under same suffix
-  f.ctx.now = () => 115000;
-  f.ctx.request = { url: "https://kandian.wkandian.com/V5/CommonReward/toGetReward.json", headers: {}, body: "zqkd_param=egg_payload_one" };
-  await sync.run(f.ctx);
-  assert.equal(f.envs.get("YOUTH_EGG_" + suffix).value, "zqkd_param=egg_payload_one");
-
-  f.ctx.now = () => 120000;
-  f.ctx.request = { url: "https://kandian.wkandian.com/V5/CommonReward/toGetReward.json", headers: {}, body: "zqkd_param=egg_payload_two" };
-  await sync.run(f.ctx);
-  assert.equal(f.envs.get("YOUTH_EGG_" + suffix).value, "zqkd_param=egg_payload_one&zqkd_param=egg_payload_two");
 
   // 4) One-tap init with youth_enabled=true auto-creates main + 2 multi-account Youth cron tasks
   f.ctx.request = null;

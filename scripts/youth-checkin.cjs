@@ -68,7 +68,7 @@ function parseCliArgs(argv, env = process.env) {
     ? Number(env.YOUTH_REWARD_COUNT)
     : ((env && env.YOUTH_EGG_COUNT !== undefined && String(env.YOUTH_EGG_COUNT).trim() !== "")
       ? Number(env.YOUTH_EGG_COUNT)
-      : 15);
+      : 0);
   let rotaryCount = 10;
   let rotaryDelayMs = 8000;
   let envName = (env && typeof env.YOUTH_ENV_NAME === "string" && env.YOUTH_ENV_NAME.trim())
@@ -192,7 +192,7 @@ async function checkin({
   eggBody = "",
   checkOnly = false,
   punchCard = true,
-  eggCount = 15,
+  eggCount = 0,
   rotaryCount = 5,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
@@ -678,7 +678,7 @@ async function checkinAll({
   eggEnvName = "",
   checkOnly = false,
   punchCard = true,
-  eggCount = 15,
+  eggCount = 0,
   rotaryCount = 10,
   rotaryDelayMs = 8000,
   fetchImpl = globalThis.fetch,
