@@ -470,10 +470,16 @@ async function checkin({
     }
   }
 
-  // 4b. Early-morning PunchCard challenge (sign up at 22:00-23:59 BJ, check in whenever window status === 3)
+  // 4b. Early-morning PunchCard challenge (sign up at 09:00-23:59 BJ, check in whenever window status === 3)
   if (punchCard) {
-    const pcMain = await kdCall(`WebApi/PunchCard/getMainData?&${auth.canonical}`, { method: "GET" });
-    if (pcMain && Number(pcMain.code) === 1 && pcMain.data && pcMain.data.user) {
+    const pcQuery = auth.canonical.replace(/^&/, "");
+    const pcMain = await kdCall(`WebApi/PunchCard/getMainData?${pcQuery}`, { method: "GET" });
+    if (!pcMain) {
+      details.push("打卡查询无响应");
+    } else if (Number(pcMain.code) !== 1 || !pcMain.data || !pcMain.data.user) {
+      const pcMsg = sanitizeLabel(String(pcMain.msg || pcMain.message || ""));
+      details.push(`打卡查询异常(code=${pcMain.code ?? "?"}${pcMsg ? "," + pcMsg : ""})`);
+    } else {
       const pcStatus = Number(pcMain.data.user.status);
       const bjHour = beijingHour(nowImpl());
       if (pcStatus === 3) {
@@ -491,14 +497,22 @@ async function checkin({
               details.push(`打卡分享+${sPts}`);
             }
           }
+        } else {
+          const doMsg = sanitizeLabel(String((doRes && (doRes.msg || doRes.message)) || ""));
+          details.push(`早起打卡失败(${doMsg || ("code=" + (doRes ? doRes.code : "null"))})`);
         }
-      } else if (pcStatus === 0 && bjHour >= 22 && (startScore === null || startScore >= 1000)) {
+      } else if (pcStatus === 0 && bjHour >= 9 && (startScore === null || startScore >= 1000)) {
         const upRes = await kdCall("WebApi/PunchCard/signUp", { method: "POST" });
         if (upRes && Number(upRes.code) === 1) {
           details.push("早起打卡已报名(明早自动打卡)");
+        } else {
+          const upMsg = sanitizeLabel(String((upRes && (upRes.msg || upRes.message)) || ""));
+          details.push(`打卡报名失败(${upMsg || ("code=" + (upRes ? upRes.code : "null"))})`);
         }
       } else if (pcStatus === 2) {
         details.push("早起打卡待明早打卡");
+      } else if (pcStatus !== 0) {
+        details.push(`打卡状态(${pcStatus})`);
       }
     }
   }
